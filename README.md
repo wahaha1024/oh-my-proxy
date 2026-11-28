@@ -238,7 +238,7 @@ npm run lint                          # ESLint + UI 一致性检查
 npm run local:typecheck               # tsc --noEmit（local 应用与 Cloudflare 适配层）
 npm run test:unit                     # vitest 全量单测
 npm run test:core                     # 只跑 packages/core 的纯逻辑测试
-npm run test:coverage                 # 覆盖率报告
+npm run test:coverage                 # 覆盖率报告（test/** 回归套件，当前 5 个既存失败）
 
 npm run check:version                 # 校验各 package.json 版本与根版本一致
 npm run check:hygiene                 # 拦截密钥文件、根目录临时脚本、明文密钥进入 git
@@ -246,7 +246,7 @@ npm run deploy:dry                    # 打印将被部署的 worker 配置（�
 npm run deploy                        # 构建并部署到 Cloudflare
 ```
 
-约定见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)：一个 PR 只做一件事、不提交机密或个人配置、不 bump 版本号、README 中英文同步更新。CI 在 `main` 分支的 push 与 PR 上跑 lint、typecheck、单测覆盖率与仓库卫生检查（`.github/workflows/ci.yml`）。
+约定见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)：一个 PR 只做一件事、不提交机密或个人配置、不 bump 版本号、README 中英文同步更新。CI 在 `main` 分支的 push 与 PR 上跑 lint、typecheck、单测与仓库卫生检查（`.github/workflows/ci.yml`）。
 
 ### 目录结构
 

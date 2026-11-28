@@ -238,7 +238,7 @@ npm run lint                          # ESLint + UI consistency check
 npm run local:typecheck               # tsc --noEmit
 npm run test:unit                     # full vitest suite
 npm run test:core                     # packages/core only
-npm run test:coverage                 # coverage report
+npm run test:coverage                 # coverage report (test/** regression suite, 5 known failures)
 
 npm run check:version                 # package versions match the root version
 npm run check:hygiene                 # block secrets, temp scripts and plaintext keys from git
@@ -246,7 +246,7 @@ npm run deploy:dry                    # print the resolved worker config (no dep
 npm run deploy                        # build and deploy to Cloudflare
 ```
 
-Conventions live in [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): one concern per PR, no secrets or personal config in commits, do not bump versions, keep both READMEs in sync. CI runs lint, typecheck, coverage and the hygiene check on `main` pushes and PRs (`.github/workflows/ci.yml`).
+Conventions live in [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): one concern per PR, no secrets or personal config in commits, do not bump versions, keep both READMEs in sync. CI runs lint, typecheck, unit tests and the hygiene check on `main` pushes and PRs (`.github/workflows/ci.yml`).
 
 ## Provenance and license
 

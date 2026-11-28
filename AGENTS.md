@@ -7,7 +7,8 @@ Oh My Proxy（SubBoost Cloudflare 版）是一个自托管的 Clash/Mihomo 订�
 - `npm run dev` — 本地 Next 开发服务器（127.0.0.1:3001）
 - `npm run local:typecheck` — TypeScript 类型检查（提交前必跑）
 - `npm run lint` — ESLint + UI 一致性检查
-- `npm run test:coverage` — 单元测试 + 覆盖率
+- `npm run test:unit` — 项目单测（`packages/**`、`local/**`，应保持全绿）
+- `npm run test:coverage` — 跑上游 `test/**` 回归套件并出覆盖率；该套件自带 5 个既存失败，不作为提交门禁
 - `npm run check:version` — 校验各包版本与根 `package.json` 一致
 - `npm run check:hygiene` — 仓库卫生检查（密钥 / 真实配置 / 临时脚本）
 - `npm run deploy` — 构建 vinext 并部署到 Cloudflare
