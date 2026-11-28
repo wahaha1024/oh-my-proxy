@@ -57,7 +57,10 @@ let fetchUserPromise: Promise<void> | null = null;
 
 export const useUserStore = create<UserState>((set) => ({
   user: null,
-  isLoading: false,
+  // Server rendering and the first client paint cannot know whether a session
+  // exists yet, so report "loading" until /api/auth/me answers. Consumers then
+  // render a skeleton instead of an unauthenticated prompt for signed-in users.
+  isLoading: true,
   error: null,
 
   fetchUser: async () => {
