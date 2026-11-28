@@ -27,11 +27,28 @@ export async function fastYaml(request: Request, token: string): Promise<Respons
     return response;
   }
   if (!result) return failure("Subscription YAML not found.", "NOT_FOUND", 404);
+  const etag = result.contentHash ? `W/"${result.contentHash}"` : null;
+  // 条件请求：内容哈希未变（非 stale、未强制刷新）时返回 304，省掉重复传输。
+  if (etag && !result.stale && !new URL(request.url).searchParams.has("ts")) {
+    const ifNoneMatch = request.headers.get("if-none-match");
+    const target = etag.slice(2);
+    const matched = Boolean(ifNoneMatch) && ifNoneMatch!.split(",").some((part) => {
+      const value = part.trim();
+      return value === "*" || (value.startsWith("W/") ? value.slice(2) : value) === target;
+    });
+    if (matched) {
+      return new Response(null, {
+        status: 304,
+        headers: { ETag: etag, "cache-control": "private, max-age=0, must-revalidate" },
+      });
+    }
+  }
   const headers = new Headers(buildSubscriptionResponseHeaders(result.name, result.subscriptionInfo, {
-    cacheControl: "no-store",
+    cacheControl: "private, max-age=0, must-revalidate",
     cacheExpirySeconds: result.cacheExpirySeconds,
     autoUpdateIntervalSeconds: result.autoUpdateIntervalSeconds,
     isAdmin: result.isAdmin,
+    etag: etag ?? undefined,
   }));
   if (result.stale) headers.set("X-SubBoost-Stale", "1");
   return new Response(result.yaml, { headers });

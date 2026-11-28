@@ -362,8 +362,8 @@ describe("local subscription service", () => {
       "节点 #1 必须是对象"
     );
     await expect(
-      createSubscription("owner-1", { name: "Too many", nodes: Array.from({ length: 201 }, () => null) })
-    ).rejects.toThrow("Node count cannot exceed 200");
+      createSubscription("owner-1", { name: "Too many", nodes: Array.from({ length: 601 }, () => null) })
+    ).rejects.toThrow("Node count cannot exceed 600");
   });
 
   it("validates node filters and permits provider-only output on create", async () => {

@@ -3,6 +3,7 @@ export * from "./auto-update-failure";
 export * from "./auto-update-schedule";
 export * from "./auto-update-state";
 export * from "./cron-update-summary";
+export * from "./concurrency";
 export * from "./crud";
 export * from "./doh-resolver";
 export * from "./fetch-profile-heuristics";

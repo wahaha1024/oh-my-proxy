@@ -76,6 +76,34 @@ describe("refreshNodeSnapshot", () => {
     expect(Array.from(result.renameMap ?? [])).toEqual([["Old Node", "New Node"]]);
   });
 
+  it("reorders refreshed nodes to follow the configured source order", async () => {
+    const withSource = (name: string, sourceId: string): ParsedNode =>
+      ({ ...node, name, [SOURCE_IDS_KEY]: [sourceId] }) as ParsedNode;
+
+    const result = await refreshNodeSnapshot({
+      config: {
+        sources: [
+          { id: "source-a", type: "url", content: "https://a.example.com/sub" },
+          { id: "source-b", type: "url", content: "https://b.example.com/sub" },
+        ],
+      },
+      urls: [],
+      storedNodes: [
+        withSource("b-1", "source-b"),
+        withSource("a-1", "source-a"),
+        withSource("b-2", "source-b"),
+        withSource("a-2", "source-a"),
+      ],
+      fetchUrlNodes: vi.fn(async (source) =>
+        source.id === "source-a"
+          ? { ok: true, nodes: [withSource("a-1", "source-a"), withSource("a-2", "source-a")], headers: {} }
+          : { ok: true, nodes: [withSource("b-1", "source-b"), withSource("b-2", "source-b")], headers: {} }
+      ),
+    });
+
+    expect(result.nodes.map((entry) => entry.name)).toEqual(["a-1", "a-2", "b-1", "b-2"]);
+  });
+
   it("detaches proxy-provider source nodes and still collects supplemental userinfo", async () => {
     const fetchUrlNodes = vi.fn();
     const fetchUrlUserInfo = vi.fn(async () => ({

@@ -11,6 +11,14 @@ type D1Database = { prepare(sql: string): Statement };
 type Queue = { send(body: unknown): Promise<void> };
 const bindings = env as unknown as { DB: D1Database; YAML_QUEUE: Queue };
 
+/** 内容哈希：SHA-256 取前 16 字节（32 位十六进制），用于 ETag。 */
+async function hashYamlContent(yaml: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(yaml));
+  return Array.from(new Uint8Array(digest).slice(0, 16))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 type SubscriptionVersion = { id: string; updatedAt: string };
 type CachedYaml = {
   sourceUpdatedAt: string;
@@ -23,6 +31,7 @@ type CachedYaml = {
   isAdmin: number | null;
   failureCount: number;
   nextRetryAt: string | null;
+  contentHash: string | null;
 };
 
 async function subscriptionByToken(token: string): Promise<SubscriptionVersion | null> {
@@ -60,6 +69,7 @@ function readyResult(cached: CachedYaml, stale: boolean): GeneratedSubscriptionY
     autoUpdateIntervalSeconds: cached.autoUpdateIntervalSeconds,
     isAdmin: Boolean(cached.isAdmin),
     stale,
+    contentHash: cached.contentHash ?? null,
   };
 }
 
@@ -76,13 +86,61 @@ async function recordGenerationFailure(subscriptionId: string, sourceUpdatedAt: 
   `).bind(nextCount, new Date(Date.now() + retrySeconds * 1000).toISOString(), safeMessage, subscriptionId, sourceUpdatedAt).run();
 }
 
+type DeliveryRow = {
+  id: string;
+  currentUpdatedAt: string;
+  sourceUpdatedAt: string | null;
+  status: string | null;
+  yaml: string | null;
+  name: string | null;
+  subscriptionInfo: string | null;
+  cacheExpirySeconds: number | null;
+  autoUpdateIntervalSeconds: number | null;
+  isAdmin: number | null;
+  failureCount: number | null;
+  nextRetryAt: string | null;
+  contentHash: string | null;
+};
+
 export async function getSubscriptionYamlForDelivery(token: string): Promise<GeneratedSubscriptionYaml | "pending" | null> {
-  const subscription = await subscriptionByToken(token);
-  if (!subscription) return null;
-  const cached = await bindings.DB.prepare(`
-    SELECT "sourceUpdatedAt", "status", "yaml", "name", "subscriptionInfo", "cacheExpirySeconds", "autoUpdateIntervalSeconds", "isAdmin", "failureCount", "nextRetryAt"
-    FROM "SubscriptionYamlCache" WHERE "subscriptionId" = ?
-  `).bind(subscription.id).first<CachedYaml>();
+  // 一次 LEFT JOIN 拿到订阅版本与缓存行，省掉串行的第二次 D1 查询。
+  const row = await bindings.DB.prepare(`
+    SELECT
+      s."id" AS "id",
+      s."updatedAt" AS "currentUpdatedAt",
+      c."sourceUpdatedAt" AS "sourceUpdatedAt",
+      c."status" AS "status",
+      c."yaml" AS "yaml",
+      c."name" AS "name",
+      c."subscriptionInfo" AS "subscriptionInfo",
+      c."cacheExpirySeconds" AS "cacheExpirySeconds",
+      c."autoUpdateIntervalSeconds" AS "autoUpdateIntervalSeconds",
+      c."isAdmin" AS "isAdmin",
+      c."failureCount" AS "failureCount",
+      c."nextRetryAt" AS "nextRetryAt",
+      c."contentHash" AS "contentHash"
+    FROM "Subscription" s
+    LEFT JOIN "SubscriptionYamlCache" c ON c."subscriptionId" = s."id"
+    WHERE s."token" = ?
+  `).bind(token).first<DeliveryRow>();
+  if (!row) return null;
+  const subscription: SubscriptionVersion = { id: row.id, updatedAt: row.currentUpdatedAt };
+  const cached: CachedYaml | null =
+    row.status === null
+      ? null
+      : {
+          sourceUpdatedAt: row.sourceUpdatedAt ?? "",
+          status: row.status,
+          yaml: row.yaml,
+          name: row.name,
+          subscriptionInfo: row.subscriptionInfo,
+          cacheExpirySeconds: row.cacheExpirySeconds,
+          autoUpdateIntervalSeconds: row.autoUpdateIntervalSeconds,
+          isAdmin: row.isAdmin,
+          failureCount: row.failureCount ?? 0,
+          nextRetryAt: row.nextRetryAt,
+          contentHash: row.contentHash,
+        };
   if (cached?.sourceUpdatedAt === subscription.updatedAt && cached.status === "ready") return readyResult(cached, false);
   if (cached?.sourceUpdatedAt === subscription.updatedAt && cached.status === "empty") return null;
   try { await enqueueVersion(subscription, token); } catch { /* failure and retry time were saved by enqueueVersion */ }
@@ -128,21 +186,24 @@ export async function processYamlGenerationMessage(message: unknown): Promise<vo
     const after = await subscriptionByToken(job.token);
     if (!after || after.updatedAt !== before.updatedAt) return;
     if (!generated) {
-      await bindings.DB.prepare(`UPDATE "SubscriptionYamlCache" SET "status" = 'empty', "yaml" = NULL, "lastError" = NULL WHERE "subscriptionId" = ? AND "sourceUpdatedAt" = ?`)
+      await bindings.DB.prepare(`UPDATE "SubscriptionYamlCache" SET "status" = 'empty', "yaml" = NULL, "lastError" = NULL, "contentHash" = NULL WHERE "subscriptionId" = ? AND "sourceUpdatedAt" = ?`)
         .bind(before.id, before.updatedAt).run();
       return;
     }
     if (new TextEncoder().encode(generated.yaml).byteLength > 1_000_000) {
       throw new Error("Generated YAML exceeds personal D1 cache limit");
     }
+    const contentHash = await hashYamlContent(generated.yaml);
     await bindings.DB.prepare(`
       UPDATE "SubscriptionYamlCache" SET
         "status" = 'ready', "yaml" = ?, "name" = ?, "subscriptionInfo" = ?,
-        "cacheExpirySeconds" = ?, "autoUpdateIntervalSeconds" = ?, "isAdmin" = ?, "lastError" = NULL, "nextRetryAt" = NULL
+        "cacheExpirySeconds" = ?, "autoUpdateIntervalSeconds" = ?, "isAdmin" = ?, "lastError" = NULL, "nextRetryAt" = NULL,
+        "contentHash" = ?
       WHERE "subscriptionId" = ? AND "sourceUpdatedAt" = ?
     `).bind(
       generated.yaml, generated.name, JSON.stringify(generated.subscriptionInfo),
       generated.cacheExpirySeconds, generated.autoUpdateIntervalSeconds, Number(generated.isAdmin),
+      contentHash,
       before.id, before.updatedAt,
     ).run();
   } catch (error) {

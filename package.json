@@ -22,7 +22,11 @@
     "local:db:generate": "npm --prefix local run db:generate",
     "local:lint": "npm --prefix local run lint",
     "local:typecheck": "npm --prefix local run typecheck",
-    "local:build": "npm --prefix local run build"
+    "local:build": "npm --prefix local run build",
+    "check:version": "node scripts/check-version.cjs",
+    "check:hygiene": "node scripts/check-repo-hygiene.cjs",
+    "deploy": "node scripts/deploy-worker.cjs",
+    "deploy:dry": "node scripts/deploy-worker.cjs --dry-run"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.9.0",

@@ -5,7 +5,8 @@ on:
   pull_request:
   push:
     branches:
-      - cloudflare-free
+      - main
+      - "pr/**"
 
 jobs:
   check:
@@ -14,9 +15,12 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: "22.19.0"
+          node-version-file: .nvmrc
       - run: npm ci
       - run: npm audit
+      - run: npm run check:version
+      - run: npm run check:hygiene
       - run: npm run lint
+      - run: npm run local:typecheck
       - run: npm run test:coverage
       - run: npm run check:local-app

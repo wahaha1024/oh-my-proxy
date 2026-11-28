@@ -5,8 +5,7 @@ import { buildProxyProvidersFromConfig } from "@subboost/core/subscription/proxy
 import type { SubscriptionResponseInfo } from "@subboost/core/subscription/subscription-response-info";
 import { normalizeSubscriptionResponseInfo } from "@subboost/core/subscription/subscription-response-info";
 import { resolveSubscriptionUserInfo } from "@subboost/core/subscription/subscription-userinfo";
-import { getNodeSourceIds } from "@subboost/core/subscription/node-source-state";
-import { isSubscriptionInfoNodeName } from "@subboost/core/subscription/info-node-name";
+import { orderNodesBySourceOrder } from "@subboost/core/subscription/node-source-order";
 import type { ParsedNode } from "@subboost/core/types/node";
 import {
   buildManualRefreshFailureResponse,
@@ -32,7 +31,7 @@ import { normalizeLocalAutoUpdateIntervalSeconds } from "./auto-update-policy";
 import { scheduleSubscriptionYaml } from "./yaml-jobs";
 import { compareAndSetSubscriptionWithState, updateSubscriptionWithReset } from "./subscription-atomic";
 
-export const MAX_NODES_PER_SUBSCRIPTION = 200;
+export const MAX_NODES_PER_SUBSCRIPTION = 600;
 export const CACHE_TTL_SECONDS = 3600;
 
 export type SubscriptionRow = {
@@ -111,6 +110,7 @@ export type GeneratedSubscriptionYaml = {
   autoUpdateIntervalSeconds: number | null;
   isAdmin: boolean;
   stale?: boolean;
+  contentHash?: string | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -219,10 +219,10 @@ export async function createSubscription(ownerId: string, body: unknown): Promis
   if (!name) throw new Error("Subscription name is required.");
 
   const urls = normalizeSubscriptionUrlList(body.urls);
-  const nodes = validateLocalSubscriptionNodes(body.nodes);
+  const config = buildLocalSubscriptionConfig(body);
+  const nodes = orderNodesBySourceOrder(validateLocalSubscriptionNodes(body.nodes), config);
   if (urls.length === 0 && nodes.length === 0) throw new Error("At least one URL or node is required.");
 
-  const config = buildLocalSubscriptionConfig(body);
   assertNodeNameFilterKeepsOutput(nodes, config);
   const autoUpdateInterval = normalizeLocalAutoUpdateIntervalSeconds(body.autoUpdateInterval);
   const subscriptionInfo = normalizeSubscriptionInfoForPersistence(body.subscriptionInfo) ?? {};
@@ -255,18 +255,20 @@ export async function updateSubscription(ownerId: string, id: string, body: unkn
   const hasUrls = "urls" in body;
   const hasNodes = "nodes" in body;
   const hasConfig = "config" in body || "smartNodeMatchingEnabled" in body;
-  const nextNodes = hasNodes ? validateLocalSubscriptionNodes(body.nodes) : currentSecrets.nodes;
+  let nextNodes = hasNodes ? validateLocalSubscriptionNodes(body.nodes) : currentSecrets.nodes;
   let nextConfig = currentSecrets.config;
 
   if (hasUrls) {
     data.encryptedUrls = encryptJson(normalizeSubscriptionUrlList(body.urls));
   }
-  if (hasNodes) {
-    data.encryptedNodes = encryptJson(nextNodes);
-  }
   if (hasConfig) {
     nextConfig = buildLocalSubscriptionConfig(body, currentSecrets.config);
     data.encryptedConfig = encryptJson(nextConfig);
+  }
+  if (hasNodes || hasConfig) {
+    // 节点顺序始终跟随导入源顺序，保证「节点管理」与订阅链接顺序一致。
+    nextNodes = orderNodesBySourceOrder(nextNodes, nextConfig);
+    data.encryptedNodes = encryptJson(nextNodes);
   }
   if ("subscriptionInfo" in body) {
     data.encryptedSubscriptionInfo = encryptJson(normalizeSubscriptionInfoForPersistence(body.subscriptionInfo) ?? {});
@@ -419,55 +421,6 @@ export async function refreshSubscription(ownerId: string, id: string) {
       cachedAt,
     }),
   };
-}
-
-/**
- * 按 config.sources 的顺序对节点做稳定分组重排。
- * 每个源内部保持原有相对顺序；未能匹配到任何源的节点保留在末尾。
- */
-function orderNodesBySourceOrder(
-  nodes: ParsedNode[],
-  config: Record<string, unknown>
-): ParsedNode[] {
-  const rawSources = Array.isArray(config.sources) ? config.sources : [];
-  const sourceOrder: string[] = [];
-  for (const item of rawSources) {
-    if (!item || typeof item !== "object") continue;
-    const id = (item as Record<string, unknown>).id;
-    if (typeof id === "string" && id.trim()) sourceOrder.push(id.trim());
-  }
-  if (sourceOrder.length < 2) return nodes;
-
-  const rank = new Map<string, number>();
-  sourceOrder.forEach((id, index) => rank.set(id, index));
-
-  const rankOf = (node: ParsedNode): number => {
-    const ids = getNodeSourceIds(node);
-    let best = Number.MAX_SAFE_INTEGER;
-    for (const id of ids) {
-      const r = rank.get(id);
-      if (r !== undefined && r < best) best = r;
-    }
-    return best;
-  };
-
-  return nodes
-    .map((node, index) => ({
-      node,
-      index,
-      rank: rankOf(node),
-      // 机场把用量/到期等信息写成节点时，这些节点的名字会随数值变化，
-      // 合并去重后容易漂到源内末尾。这里把它们固定在所属源的最前面。
-      infoRank: isSubscriptionInfoNodeName(node.name) ? 0 : 1,
-    }))
-    .sort((a, b) =>
-      a.rank === b.rank
-        ? a.infoRank === b.infoRank
-          ? a.index - b.index
-          : a.infoRank - b.infoRank
-        : a.rank - b.rank
-    )
-    .map((entry) => entry.node);
 }
 
 export async function generateSubscriptionYaml(token: string, recordAccess = true): Promise<GeneratedSubscriptionYaml | null> {

@@ -21,3 +21,5 @@ yarn-error.log*
 .DS_Store
 # generated secret files
 local/.*-secrets
+# legacy one-off maintenance scripts (moved out of repo root; not part of the product)
+scripts/legacy/

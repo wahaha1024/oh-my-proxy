@@ -8,6 +8,7 @@ type BuildSubscriptionResponseHeadersOptions = {
   cacheExpirySeconds?: number;
   autoUpdateIntervalSeconds?: number | null;
   isAdmin: boolean;
+  etag?: string;
 };
 
 function normalizeHeaderFileNameBase(name: string): string {
@@ -63,6 +64,7 @@ export function buildSubscriptionResponseHeaders(
     "content-disposition": buildContentDisposition(name),
     "cache-control": options.cacheControl ?? "no-cache",
   };
+  if (options.etag) headers.etag = options.etag;
 
   const recommendedIntervalSeconds = resolveClientProfileUpdateIntervalSeconds({
     cacheExpirySeconds: options.cacheExpirySeconds,

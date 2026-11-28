@@ -79,12 +79,12 @@ vi.mock("@local/components/local-login", () => ({
   LocalLogin: () => React.createElement("main", null, "LocalLogin"),
 }));
 
-import DashboardPage from "./dashboard/page";
+import DashboardPage from "./(site)/dashboard/page";
 import LoginPage from "./login/page";
-import SettingsPage from "./dashboard/settings/page";
+import SettingsPage from "./(site)/dashboard/settings/page";
 import manifest from "./manifest";
-import HomePage from "./page";
-import TemplatesPage from "./templates/page";
+import HomePage from "./(site)/page";
+import TemplatesPage from "./(site)/templates/page";
 
 describe("local app pages and adapters", () => {
   beforeEach(() => {

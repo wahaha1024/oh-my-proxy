@@ -1,160 +1,152 @@
-# Oh My Proxy
+<p align="center">
+  <img src="docs/assets/logo.png" width="88" alt="Oh My Proxy logo">
+</p>
 
-> Self-hosted Clash / Mihomo subscription converter and manager running on **Cloudflare Workers + D1 + Queues** — no server, no managed database, and it fits in the free tier.
+<h1 align="center">Oh My Proxy</h1>
 
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Cloudflare%20Workers-orange.svg)](https://developers.cloudflare.com/workers/)
-[![Next.js](https://img.shields.io/badge/Next.js-16%20%2B%20vinext-black.svg)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6.svg)](https://www.typescriptlang.org/)
+<p align="center">Turn multiple airport and self-hosted node sources into one stable Clash / Mihomo subscription URL.</p>
 
-- Chinese README: [README.md](README.md)
-- Deployment: [docs/CLOUDFLARE_DEPLOY.md](docs/CLOUDFLARE_DEPLOY.md) (Chinese) / [English](docs/CLOUDFLARE_DEPLOY.en.md)
-- Contributing: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) · Third-party notices: [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="License: AGPL-3.0-only"></a>
+  <a href="https://developers.cloudflare.com/workers/"><img src="https://img.shields.io/badge/platform-Cloudflare%20Workers-orange.svg" alt="Platform: Cloudflare Workers"></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16%20%2B%20vinext-black.svg" alt="Next.js 16 + vinext"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.x-3178c6.svg" alt="TypeScript 5.x"></a>
+</p>
 
-## Contents
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/CLOUDFLARE_DEPLOY.en.md">Deployment guide</a> ·
+  <a href="#http-api">HTTP API</a> ·
+  <a href="README.md">中文</a>
+</p>
 
-- [What it does](#what-it-does)
-- [Features](#features)
-- [Architecture](#architecture)
-- [Deploy your own instance](#deploy-your-own-instance)
-- [Local development](#local-development)
-- [Project layout](#project-layout)
-- [Configuration](#configuration)
-- [Subscription cache behaviour](#subscription-cache-behaviour)
-- [HTTP API](#http-api)
-- [Limits](#limits)
-- [FAQ](#faq)
-- [Security](#security)
-- [Contributing](#contributing)
-- [Changes relative to the upstream project](#changes-relative-to-the-upstream-project)
-- [License and origin](#license-and-origin)
-- [Disclaimer](#disclaimer)
+![Config generator](docs/assets/screenshot-converter-light.png)
 
-## What it does
+## Why
 
-Feed it airport or self-hosted subscription URLs, and it gives you back **one stable subscription URL**. Clients (Clash Verge, Mihomo, FlClash, Stash, …) subscribe to that single URL and receive a full YAML config with your own proxy groups, rules and DNS settings.
+Every new airport, new group layout or new rule set means redoing the client-side config by hand. Oh My Proxy runs the whole pipeline — fetch sources, merge and de-duplicate, apply templates / groups / rules / DNS, emit YAML — on Cloudflare Workers: no server, no database instance, and it fits in the free tier.
 
-Typical flow:
+Your clients keep one subscription URL. Change anything server-side, hit "Update subscription" once.
 
-1. Import sources — airport subscription URLs, Clash YAML, or single node links.
-2. Pick a template in the web UI, toggle group modules, configure region groups, filters, custom groups and rules.
-3. Copy the subscription URL into your client.
-4. From then on, change nodes, groups or rules server-side only; the client just refreshes the subscription.
+This is for **people who manage their own node sources**. It ships no nodes.
 
-## Features
+```
+import sources  →  pick template, groups, regex  →  copy subscription URL  →  client update applies
+```
 
-**Conversion**
+## Highlights
 
-- Imports Clash / Mihomo YAML, base64 node lists and single node links (ss, vmess, vless, trojan, hysteria2, tuic)
-- Up to 10 sources per subscription; nodes keep source order, duplicates are renamed deterministically
-- Emits standard Clash/Mihomo YAML with `subscription-userinfo` (traffic, expiry) headers
-- Traffic fallback: when a source only reports remaining quota, totals are inferred instead of showing 0
-- Node names keep the provider's original text, including `[63ms 21.18Mbps]` speed snapshots; cross-source duplicates get a `(2)` suffix
+| Capability | Detail |
+| --- | --- |
+| Multi-protocol parsing | Clash / Mihomo YAML, base64 node lists, single node links (ss / vmess / vless / trojan / hysteria2 / tuic, …) |
+| Source merging | Up to 10 sources per subscription; nodes keep **source order**, cross-source duplicates are de-duplicated with deterministic renaming |
+| 14 built-in group modules | Node select / auto select / ads / private / CN sites / non-CN / AI / YouTube / Google / Microsoft / Apple / dev / Telegram / final, each toggleable |
+| Advanced filters | source → region → include-regex → exclude-regex, applied in that order, per group |
+| Custom groups & rules | DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / PROCESS-NAME / RULE-SET, rules can target any group |
+| Rule-set control | Custom base URL (GitHub raw or jsDelivr mirror), refresh interval, and the proxy group used to fetch it |
+| Traffic-info tolerant | Reads `Subscription-Userinfo` first; when a source only reports remaining traffic, totals are derived so panels do not show 0 |
+| Async generation + cache | YAML generated by Queues and cached in D1; hits are served directly with `ETag` / `304`; cron polls every 5 minutes |
+| Single admin + TOTP | One-time setup token, no public signup; password hashing with a global pepper, signed JWT sessions, encrypted source secrets |
+| Responsive UI | Config generator, subscription manager, template library, light and dark themes |
 
-**Groups and rules**
-
-- 14 built-in group modules (select, auto, ads, private, China, non-China, AI, YouTube, Google, Microsoft, Apple, GitHub, Telegram, final), each toggleable
-- Advanced per-group filters evaluated in order: sources → regions → include regex → exclude regex
-- Region groups matched by node-name keywords, with configurable group type (select / url-test / fallback) and test parameters
-- Custom groups and custom rules (DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, IP-CIDR, PROCESS-NAME, RULE-SET, …) pointing at any group
-- Rule providers with configurable base URL (swap GitHub raw for a jsDelivr mirror), refresh interval and proxy group
-- Chain proxies (dialer-proxy) and group listeners
-
-**Operations**
-
-- Single administrator with optional TOTP; first-run setup via a one-time token, no public sign-up
-- Asynchronous YAML generation: D1 cache + Queues, cron refresh every 5 minutes, manual refresh, retry and recovery
-- Responsive Chinese UI (desktop and mobile), light and dark themes
-
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-  C[Clash client] -->|GET /api/subscriptions/:token/config.yaml| W[Cloudflare Worker]
+  C[Clash / Mihomo client] -->|GET /api/subscriptions/:token/config.yaml| W[Cloudflare Worker]
   W -->|read cache| D1[(D1: SubscriptionYamlCache)]
-  W -->|miss / stale| Q[[Queue: YAML_QUEUE]]
-  Q -->|fetch sources, render YAML| D1
+  W -->|miss / expired| Q[[Queue: YAML_QUEUE]]
+  Q -->|consumer: fetch sources + generate YAML| D1
   CRON[Cron: */5 * * * *] --> W
-  B[Admin panel] -->|/api/*| W
+  W -->|enqueue when missing or expired| Q
+  W -->|admin UI assets| A[ASSETS]
+  B[Browser admin panel] -->|/api/*| W
 ```
 
-- Worker (`local/cloudflare/worker.ts`): routing, auth, subscription endpoints, static assets, queue consumer, cron entry.
-- D1: all business data plus the YAML cache; migrations live in `local/cloudflare/migrations/`.
-- Queues: YAML rendering, source import and manual refresh run off the request path.
-- Generation logic is pure and lives in `packages/core`; `packages/server-core` handles fetching and traffic info, `packages/ui` the React components, `local` the Next.js 16 App Router app on top of vinext.
+- **Worker** (`local/cloudflare/worker.ts`): routing, auth, the subscription endpoint, assets, the queue consumer and the cron entry.
+- **D1**: all business data (admin, sources, subscriptions, templates, rule catalog, YAML cache, rate-limit buckets); migrations live in `local/cloudflare/migrations/`.
+- **Queues**: YAML generation, source imports and manual refreshes, so a request never fetches several airports synchronously.
+- **Cron** (`*/5 * * * *`): re-enqueues subscriptions whose auto-update interval has elapsed.
 
-## Deploy your own instance
+Generation is **pure logic** and runtime-agnostic:
 
-Requirements: a Cloudflare account with Workers / D1 / Queues, Node.js `>=22.13.0 <23 || >=24.0.0`, Git, and `npx wrangler login`.
+| Package | Responsibility |
+| --- | --- |
+| `packages/core` | Parse sources, generate Clash config, assemble rules and groups, handle node names; no I/O, unit-testable |
+| `packages/server-core` | Fetch sources, UA fallback, traffic-info parsing, node snapshot refresh |
+| `packages/ui` | React components and page-level UI (config generator, subscription manager, login) |
+| `packages/config` | Shared build-time config |
+| `local` | Next.js 16 App Router + vinext build + Cloudflare adapter layer |
 
-```bash
-git clone https://github.com/wahaha1024/oh-my-proxy.git
-cd oh-my-proxy
-npm ci
+## Quick start
 
-npx wrangler d1 create oh-my-proxy
-npx wrangler queues create oh-my-proxy-jobs
+### Prerequisites
 
-cp local/wrangler.example.jsonc local/wrangler.production.jsonc
-# set name / database_name / database_id / queue names to your own values
-cd local
-node scripts/create-cloudflare-secrets.mjs production https://sub.example.com
-npm run build:vinext
-npx wrangler d1 migrations apply oh-my-proxy --remote --config wrangler.production.jsonc
-npx wrangler deploy --config wrangler.production.jsonc --secrets-file .production-secrets
-```
+- A Cloudflare account with Workers / D1 / Queues enabled
+- Node.js `>=22.13.0 <23 || >=24.0.0` (`.nvmrc` pins `22.19.0`), Git, npm
+- `npx wrangler login`
 
-Then open `https://sub.example.com/login#setup-token=<LOCAL_SETUP_TOKEN>` to create the administrator (password at least 10 characters). The token is single-use.
+### Deploy button (optional)
 
-Always build with `npm run build:vinext` (vinext). `npm run build` (`next build`) does not produce `dist/client` and deployment fails with `The directory specified by the "assets.directory" field does not exist`.
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wahaha1024/oh-my-proxy)
 
-### Custom domain
+> The button only imports the repository and builds with the default command. This project must be built with `vinext`, and it still needs a D1 database, a queue and five secrets — **if the generated project fails to build, follow the manual steps below**, or skip the button entirely.
 
-Add a route to `local/wrangler.production.jsonc` and redeploy:
+### Manual deployment
 
-```jsonc
-{ "routes": [{ "pattern": "sub.example.com", "custom_domain": true }] }
-```
+| Step | Command | Notes |
+| --- | --- | --- |
+| 1. Get the code | `git clone https://github.com/wahaha1024/oh-my-proxy.git && cd oh-my-proxy && npm ci` | |
+| 2. Create resources | `npx wrangler d1 create oh-my-proxy`<br>`npx wrangler queues create oh-my-proxy-jobs` | Keep the printed `database_id` |
+| 3. Create instance config | `cp local/wrangler.example.jsonc local/wrangler.production.jsonc` | Set `name`, `database_name`, `database_id`, queue names |
+| 4. Generate secrets | `node local/scripts/create-cloudflare-secrets.mjs production https://sub.example.com` | Writes `local/.production-secrets` (0600) and prints the one-time admin URL |
+| 5. Migrate + deploy | `npm run deploy` | Runs the vinext build, `d1 migrations apply` and `wrangler deploy`; `npm run deploy:dry` only prints the resolved config |
+| 6. Create the admin | Open `https://<your-domain>/login#setup-token=<LOCAL_SETUP_TOKEN>` | The token is single-use |
+| 7. Custom domain (optional) | Add `routes: [{ "pattern": "sub.example.com", "custom_domain": true }]` to `local/wrangler.production.jsonc`, redeploy, then update `APP_URL` | Subscription URLs are built from `APP_URL` |
 
-Then update the `APP_URL` secret to that origin and deploy again — subscription URLs are built from `APP_URL`. Once a custom domain is bound, `*.workers.dev` returns 404 by design.
+> Always build with `npm run build:vinext` (`next build` does not produce `dist/client` and the deploy fails with
+> `The directory specified by the "assets.directory" field does not exist`).
 
-### Secrets
+> After attaching a custom domain, `*.workers.dev` returns 404 — wrangler disables the preview URL.
 
-`JWT_SECRET` (session signing), `AUTH_PEPPER` (password hashing), `ENCRYPTION_KEY` (encrypted columns), `LOCAL_SETUP_TOKEN` (one-time admin setup), `APP_URL` (public origin). Keep `local/.production-secrets` offline and never commit it.
+Details: [docs/CLOUDFLARE_DEPLOY.en.md](docs/CLOUDFLARE_DEPLOY.en.md).
 
-Build-time variable `NEXT_PUBLIC_SOURCE_REPOSITORY_URL` points the footer "source (AGPL)" link at your own repository — required when you deploy a modified version.
+### Cloudflare services used
 
-## Local development
+| Service | Purpose | Free tier (see Cloudflare docs for current limits) |
+| --- | --- | --- |
+| Workers | Request handling, API, queue consumer, cron | 100k requests/day |
+| Workers Assets | Admin UI static assets | Shares the Workers request quota |
+| D1 | Business data and YAML cache | 5M row reads/day, 100k row writes/day, 5 GB |
+| Queues | Async generation and imports | 10k operations/day |
+| Cron Triggers | 5-minute subscription poll | Free |
 
-```bash
-npm ci
-npm --prefix local run dev:vinext   # vinext dev server (Cloudflare path)
-npm --prefix local run dev          # Next.js dev server (needs PostgreSQL / Prisma)
-npm run lint
-npm --prefix local run typecheck
-npm run test:unit
-npm run test:core
-```
+A personal instance (a few subscriptions, a handful of updates per day) stays far below these limits. Note that every client pull hits the Worker and D1 reads.
 
-## Project layout
+## Usage
 
-```text
-.
-├── local/                      # Next.js 16 app + Cloudflare adapter
-│   ├── app/                    # App Router routes ((site) group = pages, api/ = endpoints)
-│   ├── src/                    # client components, stores, request helpers
-│   ├── cloudflare/             # worker entry, D1 migrations, repositories, queues, rate limiting
-│   ├── scripts/                # secret generation, smoke tests, build helpers
-│   └── wrangler.example.jsonc  # deployment config template
-├── packages/
-│   ├── core/                   # pure logic: parsing, rendering, rules, groups, node names
-│   ├── server-core/            # shared server logic: fetching, traffic info, snapshots
-│   ├── ui/                     # React components and converter UI
-│   └── config/
-├── docs/                       # deployment guides, contributing, third-party notices
-├── scripts/ test/              # repo-level scripts and cross-package tests
-└── NOTICE.md / LICENSE
-```
+1. Create a subscription in **My subscriptions** and paste an airport URL or a single node link.
+2. Open the config generator: pick a template, toggle group modules, adjust region groups / regex / custom rules.
+3. Generate, copy the subscription URL, paste it into Clash Verge / Mihomo / FlClash / Stash.
+4. From then on, change only the server side and hit "Update subscription" in the client.
+
+Subscription URLs look like `https://<APP_URL>/api/subscriptions/<token>/config.yaml`. The response carries the YAML plus `subscription-userinfo` (traffic, expiry) headers.
+
+![Dashboard](docs/assets/screenshot-dashboard-light.png)
+
+### HTTP API
+
+| Method & path | Description |
+| --- | --- |
+| `GET /api/health/live` | Liveness probe |
+| `GET /api/health/ready` | Readiness probe (includes D1 connectivity) |
+| `POST /api/auth/login` | Admin login (password + optional TOTP) |
+| `GET /api/auth/me` | Current session and setup state |
+| `POST /api/setup/admin` | Create the admin with the one-time token (`X-SubBoost-Setup-Token`) |
+| `GET/POST /api/subscriptions` | List / create subscriptions |
+| `GET/PUT/DELETE /api/subscriptions/:id` | Read / overwrite config / delete |
+| `GET /api/subscriptions/:token/config.yaml` | **Client subscription endpoint**, returns YAML |
+| `GET /api/releases/latest` | Version check (proxies GitHub Releases) |
 
 ## Configuration
 
@@ -164,108 +156,104 @@ npm run test:core
 | --- | --- |
 | `JWT_SECRET` | Session JWT signing |
 | `AUTH_PEPPER` | Global pepper for password hashes |
-| `ENCRYPTION_KEY` | Encrypts sensitive source fields |
+| `ENCRYPTION_KEY` | Encrypts sensitive stored fields (source tokens) |
 | `LOCAL_SETUP_TOKEN` | One-time admin setup token (`/login#setup-token=…`) |
-| `APP_URL` | Public origin; drives subscription URLs |
+| `APP_URL` | Public site URL; drives subscription links and footer links |
 
-### Per-subscription keys
+Back up `.production-secrets` offline and **never commit it** (it is git-ignored; `npm run check:hygiene` blocks it).
 
-| Key | Purpose |
+### Build-time variable
+
+| Variable | Description |
 | --- | --- |
-| `ruleProviderBaseUrl` | Rule-set base URL; default GitHub raw, swap to jsDelivr when blocked |
+| `NEXT_PUBLIC_SOURCE_REPOSITORY_URL` | Footer "source of this build (AGPL)" link. Under AGPL, a deployment serving others must point at the source of **the build you actually run**. |
+
+### Per-subscription settings (UI or API)
+
+| Key | Description |
+| --- | --- |
+| `ruleProviderBaseUrl` | Rule-set base URL. Default `https://github.com/MetaCubeX/meta-rules-dat/raw/refs/heads/meta/geo`; use `https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo` behind the GFW |
 | `ruleProviderInterval` | Rule-set refresh interval in seconds (≥60, default 86400) |
-| `ruleProviderProxy` | Proxy group used to fetch rule sets |
-| `dnsYaml` | Full DNS block; replaces the default one |
-| `nodeNameFilter` | Exclude regex for node names (filters out ad pseudo-nodes) |
+| `ruleProviderProxy` | Proxy group used to fetch rule sets (e.g. `⚡ 自动选择`). Honoured by Mihomo / Clash Verge |
+| `dnsYaml` | Full DNS block; replaces the default entirely (`fake-ip` or `redir-host`) |
+| `nodeNameFilter` | Node-name exclusion regex, useful for dropping ad nodes injected by airports |
 | `proxyGroupAdvanced` | Per-group filters: `sourceIds` / `regions` / `includeRegex` / `excludeRegex` / `groupType` / `strategy` |
-| `customProxyGroups` / `customRules` | Custom groups and rules |
+| `customProxyGroups` / `customRules` | Custom groups and custom rules |
 
-## Subscription cache behaviour
+## Generation and caching
 
-YAML is generated asynchronously and cached in D1 (table `SubscriptionYamlCache`), keyed on the subscription's `updatedAt`. Saving a subscription invalidates the cache; changing generator code requires saving a subscription once before the new output appears. Responses are `cache-control: no-store`, but edges may still serve the previous version briefly — append `?ts=<timestamp>` while debugging. Only Clash-family user agents receive `Subscription-Userinfo` from some providers; a source can set `userinfoUserAgent` explicitly.
-
-## HTTP API
-
-| Method and path | Purpose |
-| --- | --- |
-| `GET /api/health/live` | Liveness probe |
-| `GET /api/health/ready` | Readiness probe (includes D1 connectivity) |
-| `POST /api/auth/login` | Admin login (password + optional TOTP) |
-| `GET /api/auth/me` | Current session and setup state |
-| `POST /api/setup/admin` | Create the administrator with the one-time token (`X-SubBoost-Setup-Token`) |
-| `GET/POST /api/subscriptions` | List / create subscriptions |
-| `GET/PUT/DELETE /api/subscriptions/:id` | Detail / full config overwrite / delete |
-| `GET /api/subscriptions/:token/config.yaml` | Client subscription endpoint, returns YAML |
-| `GET /api/releases/latest` | Version check (proxies GitHub Releases) |
+- YAML is **not** generated per request. The Worker reads `SubscriptionYamlCache` in D1 and returns hits immediately; misses and expired rows go to `YAML_QUEUE`, where the consumer fetches sources, generates and writes back.
+- The subscription's `updatedAt` is the invalidation anchor: **editing a subscription means "regenerate"**. After changing generator code, save the subscription once.
+- Responses carry a content-hash `ETag` (`W/"<first 32 hex of sha256>"`) and `cache-control: private, max-age=0, must-revalidate`: with `If-None-Match` matching, the Worker answers `304` and skips the payload. Stale content served during regeneration carries `x-subboost-stale` and never `304`s.
+- For debugging, append `?ts=<timestamp>` to bypass `304`.
+- Upstream sources are fetched **concurrently** during generation (default 4); merging still respects source order, so output order does not depend on fetch completion order.
+- Only Clash-family user agents (`clash.meta/1.19.24`, `Clash/v1.18.0`, …) get `Subscription-Userinfo` from some airports; set a per-source `userinfoUserAgent` to override.
 
 ## Limits
 
-200 nodes per subscription, 20 subscriptions per instance, 10 sources per subscription. These are built-in anti-abuse caps; excess is truncated during import or generation.
+| Item | Limit |
+| --- | --- |
+| Nodes per subscription | 600 |
+| Subscriptions per instance | 20 |
+| Sources per subscription | 10 |
+
+These are abuse guards (adjustable in admin quotas); excess items are truncated during import or generation.
 
 ## FAQ
 
-**`assets.directory` does not exist on deploy.** You used `next build`. Use `npm --prefix local run build:vinext`.
+**`assets.directory` does not exist?**
+You ran `next build`. Use `npm run build:vinext`, or just `npm run deploy`.
 
-**`wrangler deploy` fails with `fetch failed` or proxy errors.** Unset `HTTPS_PROXY HTTP_PROXY ALL_PROXY` and deploy directly; Cloudflare's API is often broken by a local TLS-intercepting proxy.
+**`wrangler deploy` fails with `fetch failed` or a proxy error?**
+`unset HTTPS_PROXY HTTP_PROXY ALL_PROXY` first; a local proxy often breaks Cloudflare API TLS.
 
-**`*.workers.dev` returns 404 after deploy.** Binding a custom domain disables the preview hostname by design.
+**I saved config but the subscription is unchanged?**
+See [Generation and caching](#generation-and-caching): wait for the queue, or pull with `?ts=`.
 
-**Saved config not reflected in the subscription.** See [cache behaviour](#subscription-cache-behaviour): wait for one queue pass, or fetch with `?ts=`.
+**No traffic info / it shows 0?**
+Some sources only return `Subscription-Userinfo` to Clash UAs. Set `userinfoUserAgent` for that source, or keep a text info node such as `remaining traffic: …` so the fallback parser can derive totals.
 
-**No traffic info, or it shows 0.** Some providers only return `Subscription-Userinfo` for Clash-family user agents. Set `userinfoUserAgent` on the source, or keep a text info node so the server can parse the remaining quota.
+**Rule sets keep failing?**
+Switch `ruleProviderBaseUrl` to the jsDelivr mirror and point `ruleProviderProxy` at a working `url-test` group.
 
-**Rule sets keep failing.** Switch `ruleProviderBaseUrl` to the jsDelivr mirror and point `ruleProviderProxy` at a working `url-test` group.
-
-**Validate a generated config.** `mihomo -t -d /tmp/test -f your-config.yaml` prints `configuration file test is successful` when the syntax is valid.
+**Can I validate the generated config?**
+`mihomo -t -d /tmp/test -f your-config.yaml` should print `configuration file test is successful`.
 
 ## Security
 
-Passwords are bcrypt-hashed with a global pepper, sessions use signed JWTs, sensitive source fields are encrypted with `ENCRYPTION_KEY`. There is a single administrator account and no public sign-up; setup relies on a one-time token. Use a long random password, enable TOTP, and consider Cloudflare Access in front of the panel. Never commit `.production-secrets` or `wrangler.production.jsonc`.
+- Passwords are stored as hashes with a global pepper; sessions use signed JWTs; sensitive source fields are encrypted with `ENCRYPTION_KEY`.
+- There is exactly one admin account and no public signup; setup relies on a single-use token.
+- Recommended: long random password plus TOTP; put Cloudflare Access or WAF in front if you expose the instance publicly; never commit `.production-secrets` or `wrangler.production.jsonc`.
+- Deployers are responsible for the legal and compliance requirements of their jurisdiction.
 
-## Contributing
+## Development
 
-Issues and pull requests are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): one concern per PR, no secrets or personal config, no version bumps, keep both READMEs in sync.
+```bash
+npm ci
 
-## Changes relative to the upstream project
+npm --prefix local run dev:vinext     # local vinext dev server (Cloudflare path)
+npm --prefix local run dev            # Next.js dev server (needs PostgreSQL / Prisma)
 
-This project reworks the deployment shape, the generation path and the UI on top of the upstream codebase.
+npm run lint                          # ESLint + UI consistency check
+npm run local:typecheck               # tsc --noEmit
+npm run test:unit                     # full vitest suite
+npm run test:core                     # packages/core only
+npm run test:coverage                 # coverage report
 
-**Deployment**
+npm run check:version                 # package versions match the root version
+npm run check:hygiene                 # block secrets, temp scripts and plaintext keys from git
+npm run deploy:dry                    # print the resolved worker config (no deploy)
+npm run deploy                        # build and deploy to Cloudflare
+```
 
-- Runtime moved from a Node server to Cloudflare Workers, PostgreSQL to D1 (SQLite), background jobs to Queues + Cron, static assets to Workers Assets.
-- New vinext build chain and a `local/cloudflare/` adapter layer: routing, auth, D1 repositories, queue delivery, rate limiting, cron sweeps.
-- A script generates the instance secrets and the one-time admin token (`local/scripts/create-cloudflare-secrets.mjs`); `wrangler.example.jsonc` is the deployment template.
+Conventions live in [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): one concern per PR, no secrets or personal config in commits, do not bump versions, keep both READMEs in sync. CI runs lint, typecheck, coverage and the hygiene check on `main` pushes and PRs (`.github/workflows/ci.yml`).
 
-**Accounts and security**
+## Provenance and license
 
-- Single-administrator model with no public sign-up; setup uses a one-time token that expires after use; optional TOTP.
-- Passwords are bcrypt-hashed with a global pepper, sessions use signed JWTs, sensitive source fields are encrypted with `ENCRYPTION_KEY`.
+Licensed under [GNU AGPL-3.0-only](LICENSE).
 
-**Generation**
-
-- YAML is rendered asynchronously and cached in D1 (`SubscriptionYamlCache`), invalidated by the subscription's `updatedAt`; cron sweeps every 5 minutes; requests never fetch sources synchronously.
-- Nodes keep strict source order; cross-source duplicates are renamed deterministically instead of depending on fetch completion order.
-- Node names keep the provider's original speed snapshots (e.g. `[63ms 21.18Mbps]`).
-- Traffic info prefers `Subscription-Userinfo`; when a source only reports remaining quota, totals are inferred; duplicate info from the same source is no longer summed.
-- Rule-provider base URL, refresh interval and the proxy group used for fetching are configurable.
-- Added source-import fallback and per-source UA control (`userinfoUserAgent`).
-
-**UI**
-
-- Config generator (templates, region groups, regex filters, custom groups and rules), subscription management, template library, login page.
-- Editing a custom group no longer displaces the node editor; the login form renders on first paint.
-- Responsive Chinese UI with light and dark themes; redesigned warm cream palette and icon set.
-
-**Docs**
-
-- Rewritten Chinese and English READMEs, plus the Cloudflare deployment guide, configuration reference, cache behaviour, API summary, FAQ and security notes.
-
-## License and origin
-
-Distributed under [GNU AGPL-3.0-only](LICENSE).
-
-The implementation references and derives from [SubBoost/subboost](https://github.com/SubBoost/subboost) (AGPL-3.0). The full origin, change and third-party notices are in [NOTICE.md](NOTICE.md) and [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md); original copyright notices and the license text must be preserved. Under AGPL you must offer the source of the version you actually run — the footer "source (AGPL)" link is that entry point; set `NEXT_PUBLIC_SOURCE_REPOSITORY_URL` to your own repository.
+The implementation derives from [SubBoost/subboost](https://github.com/SubBoost/subboost) (AGPL-3.0); see [NOTICE.md](NOTICE.md) and [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) for provenance, changes and third-party notices. Original copyright notices and the license text must be kept. **AGPL obligation**: if you modify this and serve it over a network, expose the corresponding source of the version you run — the footer's "source of this build (AGPL)" link, configured through `NEXT_PUBLIC_SOURCE_REPOSITORY_URL`.
 
 ## Disclaimer
 
-This project only converts and manages subscription formats. It ships **no nodes, no airport service and no credentials**. You are responsible for your sources and for complying with local laws and your providers' terms.
+This project only converts and manages subscription formats. It provides **no nodes, airports or network services**, and the repository contains no usable subscription URLs or credentials. Users supply their own sources and are responsible for complying with local laws and their providers' terms.

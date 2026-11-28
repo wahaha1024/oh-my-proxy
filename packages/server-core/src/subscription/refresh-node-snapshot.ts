@@ -10,6 +10,7 @@ import {
   mergeParsedSourceNodes,
   prepareSourceParsedNodes,
 } from "@subboost/core/subscription/source-node-refresh";
+import { orderNodesBySourceOrder } from "@subboost/core/subscription/node-source-order";
 import {
   hasSubscriptionUserInfo,
   mergeSubscriptionUserInfo,
@@ -25,6 +26,7 @@ import {
 import type { SubscriptionImportErrorCategory } from "@subboost/core/subscription/import-error";
 import type { ParsedNode } from "@subboost/core/types/node";
 import { composeNodeNameRenameMaps } from "@subboost/core/subscription/node-name-references";
+import { mapWithConcurrency } from "./concurrency";
 import { normalizeSavedSourcesForPersistence, type SavedSource, type SavedSourceType } from "./saved-sources";
 
 type UrlNodeFetchResult = {
@@ -96,6 +98,20 @@ export function resolveSmartNodeMatchingEnabled(config: Record<string, unknown>)
   return config.smartNodeMatchingEnabled !== false;
 }
 
+const DEFAULT_URL_FETCH_CONCURRENCY = 4;
+const MAX_URL_FETCH_CONCURRENCY = 8;
+
+/**
+ * 上游 URL 源抓取并发数。默认 4，允许通过 config.fetchConcurrency（或调用方注入的
+ * 环境变量映射到该字段）调整；夹在 1..8 之间，避免触发上游限流与 Workers 子请求上限。
+ */
+export function resolveUrlFetchConcurrency(config: Record<string, unknown>): number {
+  const raw = config.fetchConcurrency;
+  const parsed = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(parsed)) return DEFAULT_URL_FETCH_CONCURRENCY;
+  return Math.max(1, Math.min(MAX_URL_FETCH_CONCURRENCY, Math.floor(parsed)));
+}
+
 type StableMetadataState = {
   value?: string;
   conflicted: boolean;
@@ -144,6 +160,29 @@ export async function refreshNodeSnapshot(
   let failedSourceCount = 0;
   const failedSources: RefreshNodeSnapshotFailedSource[] = [];
   let renameMap = new Map<string, string>();
+
+  // 阶段 A：并发预取所有 URL 源（useProxyProviders 源不抓节点，跳过）。
+  // 只把抓取并发化；阶段 B 的合并仍严格按 savedSources 顺序执行，节点输出顺序不变。
+  const urlSourcesToFetch = savedSources.filter(
+    (source) => source.type === "url" && !source.useProxyProviders
+  );
+  const prefetchedUrlNodes = new Map<string, UrlNodeFetchResult | Error>();
+  if (urlSourcesToFetch.length > 0) {
+    const results = await mapWithConcurrency(
+      urlSourcesToFetch,
+      resolveUrlFetchConcurrency(options.config),
+      async (source) => {
+        try {
+          return await options.fetchUrlNodes(source);
+        } catch (error) {
+          return error instanceof Error ? error : new Error(String(error));
+        }
+      }
+    );
+    urlSourcesToFetch.forEach((source, index) => {
+      prefetchedUrlNodes.set(source.id, results[index]);
+    });
+  }
 
   const recordFailedSource = (
     source: SavedSource,
@@ -260,7 +299,10 @@ export async function refreshNodeSnapshot(
     refreshableSourceCount += 1;
 
     if (source.type === "url") {
-      const fetched = await options.fetchUrlNodes(source);
+      const prefetched = prefetchedUrlNodes.get(source.id);
+      // 阶段 A 抓取抛出的错误按原语义继续上抛（与逐个 await 时一致）。
+      if (prefetched instanceof Error) throw prefetched;
+      const fetched = prefetched ?? (await options.fetchUrlNodes(source));
       mergeResponseMetadata(fetched.headers);
       const userInfoHeader = fetched.headers?.["subscription-userinfo"];
       const rawUserInfo = userInfoHeader ? parseSubscriptionUserInfo(userInfoHeader) : undefined;
@@ -394,7 +436,7 @@ export async function refreshNodeSnapshot(
   }
 
   return {
-    nodes: currentNodes,
+    nodes: orderNodesBySourceOrder(currentNodes, options.config),
     renameMap,
     subscriptionInfo,
     savedSources: refreshedSavedSources,
