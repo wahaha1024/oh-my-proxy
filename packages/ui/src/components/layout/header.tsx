@@ -135,7 +135,7 @@ export function Header({
           <div className="flex items-center gap-2">
             <Link href="/" className="group flex items-center gap-2">
               <Image
-                src="/logo.png"
+                src="/logo.webp"
                 alt={SUBBOOST_SITE_NAME}
                 width={40}
                 height={40}

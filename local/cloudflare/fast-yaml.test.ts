@@ -3,14 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getSubscriptionYamlForDelivery: vi.fn(),
   getYamlGenerationFailure: vi.fn(),
+  consumeLocalRateLimits: vi.fn(),
 }));
 
 vi.mock("./yaml-delivery", () => mocks);
 vi.mock("./rate-limit", () => ({
-  consumeLocalRateLimit: vi.fn(async () => ({ allowed: true, retryAfterSeconds: 0 })),
+  consumeLocalRateLimits: mocks.consumeLocalRateLimits,
   getTrustedClientRateLimitKey: () => "203.0.113.7",
   hashLocalRateLimitKey: (token: string) => `hash:${token}`,
-  localRateLimitResponse: () => new Response(null, { status: 429 }),
+  localRateLimitResponse: (_message: string, retryAfterSeconds: number) =>
+    new Response(null, { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } }),
 }));
 
 import { fastYaml } from "./fast-yaml";
@@ -40,6 +42,36 @@ describe("fastYaml ETag handling", () => {
   beforeEach(() => {
     mocks.getSubscriptionYamlForDelivery.mockReset();
     mocks.getYamlGenerationFailure.mockReset();
+    mocks.consumeLocalRateLimits.mockReset();
+    mocks.consumeLocalRateLimits.mockResolvedValue([
+      { allowed: true, retryAfterSeconds: 0 },
+      { allowed: true, retryAfterSeconds: 0 },
+    ]);
+  });
+
+  it("counts both rate-limit windows in a single batch call", async () => {
+    mocks.getSubscriptionYamlForDelivery.mockResolvedValue(readyYaml());
+
+    await fastYaml(request(), TOKEN);
+
+    expect(mocks.consumeLocalRateLimits).toHaveBeenCalledTimes(1);
+    expect(mocks.consumeLocalRateLimits).toHaveBeenCalledWith([
+      expect.objectContaining({ scope: "subscription-yaml-client" }),
+      expect.objectContaining({ scope: "subscription-yaml-token", key: `hash:${TOKEN}` }),
+    ]);
+  });
+
+  it("returns 429 with the blocking window's Retry-After", async () => {
+    mocks.consumeLocalRateLimits.mockResolvedValue([
+      { allowed: true, retryAfterSeconds: 0 },
+      { allowed: false, retryAfterSeconds: 42 },
+    ]);
+
+    const response = await fastYaml(request(), TOKEN);
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("42");
+    expect(mocks.getSubscriptionYamlForDelivery).not.toHaveBeenCalled();
   });
 
   it("returns a weak ETag and a revalidating cache-control on a fresh response", async () => {

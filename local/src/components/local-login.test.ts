@@ -145,7 +145,7 @@ describe("local login component", () => {
 
     expect(html).toContain("欢迎使用 Oh My Proxy");
     expect(html).toContain("href=\"/\"");
-    expect(html).toContain("src=\"/logo.png\"");
+    expect(html).toContain("src=\"/logo.webp\"");
     // 表单默认直接渲染：auth/me 慢或被网络卡住时不能停在骨架屏。
     expect(mocks.forms).toHaveLength(1);
     expect(mocks.inputs.some((input) => input.placeholder === "密码")).toBe(true);

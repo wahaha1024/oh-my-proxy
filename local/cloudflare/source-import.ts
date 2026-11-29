@@ -76,9 +76,27 @@ async function readLimited(response: Response, maxBytes: number): Promise<string
   return new TextDecoder().decode(bytes);
 }
 
-async function fetchText(request: SourceImportTransportRequest, allowUnsafe: boolean): Promise<SourceImportTransportResult> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), request.timeoutMs);
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const MAX_FETCH_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 200;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 只重试瞬态失败：网络错误、超时、429/5xx；安全拒绝与 4xx 立即返回。 */
+function isRetryableResult(result: SourceImportTransportResult): boolean {
+  if (result.ok) return false;
+  if (result.errorInfo?.category === "security") return false;
+  if (typeof result.responseStatus === "number") return RETRYABLE_STATUS.has(result.responseStatus);
+  return true;
+}
+
+async function fetchOnce(
+  request: SourceImportTransportRequest,
+  allowUnsafe: boolean,
+  signal: AbortSignal
+): Promise<SourceImportTransportResult> {
   try {
     let url = request.url;
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
@@ -89,7 +107,7 @@ async function fetchText(request: SourceImportTransportRequest, allowUnsafe: boo
         method: "GET",
         headers: { "User-Agent": request.userAgent, Accept: "text/plain, application/yaml, application/x-yaml, */*;q=0.8", "Cache-Control": "no-cache" },
         redirect: "manual",
-        signal: controller.signal,
+        signal,
       });
       if (response.status >= 300 && response.status < 400 && response.headers.has("location")) {
         await response.body?.cancel();
@@ -110,7 +128,28 @@ async function fetchText(request: SourceImportTransportRequest, allowUnsafe: boo
     }
     return failure("订阅重定向次数过多", 310);
   } catch (error) {
-    return failure(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    // 响应体超限是确定性失败，标记 413 避免无意义重试。
+    return message === "订阅响应过大" ? failure(message, 413) : failure(message);
+  }
+}
+
+async function fetchText(request: SourceImportTransportRequest, allowUnsafe: boolean): Promise<SourceImportTransportResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), request.timeoutMs);
+  let last: SourceImportTransportResult | null = null;
+  try {
+    for (let attempt = 0; attempt <= MAX_FETCH_RETRIES; attempt += 1) {
+      if (attempt > 0) {
+        if (controller.signal.aborted) break;
+        await sleep(RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+        if (controller.signal.aborted) break;
+      }
+      const result = await fetchOnce(request, allowUnsafe, controller.signal);
+      if (result.ok || !isRetryableResult(result) || attempt === MAX_FETCH_RETRIES) return result;
+      last = result;
+    }
+    return last ?? failure("请求超时");
   } finally {
     clearTimeout(timer);
   }

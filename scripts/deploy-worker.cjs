@@ -31,6 +31,33 @@ function run(command, commandArgs) {
   execFileSync(command, commandArgs, { cwd: LOCAL_DIR, stdio: "inherit" });
 }
 
+const BRAND_CACHE = "public, max-age=86400, stale-while-revalidate=604800";
+
+/**
+ * 静态资源由 Workers Assets 直接返回，不经过 Worker，next.config 的 headers() 不会生效；
+ * vinext 生成的 _headers 只覆盖 /_next/static/*。部署前追加品牌资源的缓存规则。
+ */
+function ensureAssetCacheHeaders() {
+  const clientDir = path.join(LOCAL_DIR, "dist", "client");
+  if (!fs.existsSync(clientDir)) return;
+  const headersPath = path.join(clientDir, "_headers");
+  const existing = fs.existsSync(headersPath) ? fs.readFileSync(headersPath, "utf8") : "";
+  if (existing.includes("/logo.webp")) return;
+  const addition = [
+    "",
+    "# 品牌静态资源：文件名不带内容哈希，1 天强缓存 + 7 天 stale-while-revalidate",
+    "/logo.png",
+    `  Cache-Control: ${BRAND_CACHE}`,
+    "/logo.webp",
+    `  Cache-Control: ${BRAND_CACHE}`,
+    "/icons/*",
+    `  Cache-Control: ${BRAND_CACHE}`,
+    "",
+  ].join("\n");
+  fs.writeFileSync(headersPath, `${existing.trimEnd()}\n${addition}`);
+  console.log("\n已注入静态资源缓存头：dist/client/_headers");
+}
+
 function main() {
   if (!fs.existsSync(PRODUCTION_CONFIG)) {
     console.error(`缺少 ${PRODUCTION_CONFIG}`);
@@ -49,6 +76,7 @@ function main() {
     console.error(`构建产物不存在：${DIST_CONFIG}`);
     process.exit(1);
   }
+  ensureAssetCacheHeaders();
 
   const base = readJson(DIST_CONFIG);
   const production = readJson(PRODUCTION_CONFIG);

@@ -1,6 +1,6 @@
 import { buildSubscriptionResponseHeaders } from "@subboost/server-core/subscription";
 import { getSubscriptionYamlForDelivery, getYamlGenerationFailure } from "./yaml-delivery";
-import { consumeLocalRateLimit, getTrustedClientRateLimitKey, hashLocalRateLimitKey, localRateLimitResponse } from "./rate-limit";
+import { consumeLocalRateLimits, getTrustedClientRateLimitKey, hashLocalRateLimitKey, localRateLimitResponse, type LocalRateLimitCheck } from "./rate-limit";
 
 function failure(message: string, code: string, status: number): Response {
   return new Response(JSON.stringify({ error: message, code }), {
@@ -11,12 +11,13 @@ function failure(message: string, code: string, status: number): Response {
 
 export async function fastYaml(request: Request, token: string): Promise<Response> {
   const clientKey = getTrustedClientRateLimitKey(request);
-  if (clientKey) {
-    const limit = await consumeLocalRateLimit("subscription-yaml-client", clientKey, { limit: 600, windowMs: 60_000 });
-    if (!limit.allowed) return localRateLimitResponse("Too many subscription requests. Try again later.", limit.retryAfterSeconds);
-  }
-  const tokenLimit = await consumeLocalRateLimit("subscription-yaml-token", hashLocalRateLimitKey(token), { limit: 120, windowMs: 60_000 });
-  if (!tokenLimit.allowed) return localRateLimitResponse("Too many subscription requests. Try again later.", tokenLimit.retryAfterSeconds);
+  const checks: LocalRateLimitCheck[] = [];
+  if (clientKey) checks.push({ scope: "subscription-yaml-client", key: clientKey, limit: 600, windowMs: 60_000 });
+  checks.push({ scope: "subscription-yaml-token", key: hashLocalRateLimitKey(token), limit: 120, windowMs: 60_000 });
+  // 两个窗口合并成一次 D1 batch（失败时回退并行），热路径少一次主库往返。
+  const limits = await consumeLocalRateLimits(checks);
+  const blocked = limits.find((limit) => !limit.allowed);
+  if (blocked) return localRateLimitResponse("Too many subscription requests. Try again later.", blocked.retryAfterSeconds);
   const result = await getSubscriptionYamlForDelivery(token);
   if (result === "pending") {
     const failed = await getYamlGenerationFailure(token);

@@ -11,6 +11,39 @@ const DNS_TYPE_A = 1;
 const DNS_TYPE_AAAA = 28;
 const DNS_CLASS_IN = 1;
 const DEFAULT_TIMEOUT_MS = 4000;
+const DOH_CACHE_TTL_MS = 5 * 60_000;
+const DOH_CACHE_MAX_ENTRIES = 256;
+
+type DohCacheEntry = { addresses: string[]; expiresAt: number };
+const dohCache = new Map<string, DohCacheEntry>();
+
+/** 仅供测试清理跨用例的进程内缓存。 */
+export function clearDohCache(): void {
+  dohCache.clear();
+}
+
+function readDohCache(hostname: string, now: number): string[] | null {
+  const entry = dohCache.get(hostname);
+  if (!entry) return null;
+  if (entry.expiresAt <= now) {
+    dohCache.delete(hostname);
+    return null;
+  }
+  // 命中后移到末尾，近似 LRU。
+  dohCache.delete(hostname);
+  dohCache.set(hostname, entry);
+  return entry.addresses;
+}
+
+function writeDohCache(hostname: string, addresses: string[], now: number): void {
+  // 空结果不缓存：DNS 失败要 fail-closed，不能把一次失败固化 5 分钟。
+  if (addresses.length === 0) return;
+  if (dohCache.size >= DOH_CACHE_MAX_ENTRIES) {
+    const oldest = dohCache.keys().next().value;
+    if (oldest !== undefined) dohCache.delete(oldest);
+  }
+  dohCache.set(hostname, { addresses: [...addresses], expiresAt: now + DOH_CACHE_TTL_MS });
+}
 
 export type DohQueryType = "A" | "AAAA";
 
@@ -32,6 +65,8 @@ export type ResolveHostnameByDohOptions = {
   endpoints?: readonly string[];
   timeoutMs?: number;
   transport?: DohTransport;
+  /** 关闭进程内缓存（测试或强制刷新用），默认开启。 */
+  useCache?: boolean;
 };
 
 function normalizeHostname(hostname: string): string {
@@ -166,19 +201,29 @@ async function resolveEndpointAddresses(
   timeoutMs: number,
   transport: DohTransport
 ): Promise<string[]> {
+  // A 与 AAAA 并行：原来串行要两趟 RTT，现在一趟。
+  const responses = await Promise.all(
+    (["A", "AAAA"] as const).map(async (type): Promise<string[]> => {
+      try {
+        const response = await transport({
+          endpoint,
+          headers: {
+            Accept: "application/dns-message",
+            "Content-Type": "application/dns-message",
+          },
+          body: encodeDnsQuestion(hostname, type),
+          timeoutMs,
+        });
+        if (response.statusCode < 200 || response.statusCode >= 300) return [];
+        return parseDnsResponseAddresses(response.body);
+      } catch {
+        return [];
+      }
+    })
+  );
   const out = new Set<string>();
-  for (const type of ["A", "AAAA"] as const) {
-    const response = await transport({
-      endpoint,
-      headers: {
-        Accept: "application/dns-message",
-        "Content-Type": "application/dns-message",
-      },
-      body: encodeDnsQuestion(hostname, type),
-      timeoutMs,
-    });
-    if (response.statusCode < 200 || response.statusCode >= 300) continue;
-    for (const address of parseDnsResponseAddresses(response.body)) {
+  for (const addresses of responses) {
+    for (const address of addresses) {
       if (isIP(address)) out.add(address);
     }
   }
@@ -192,13 +237,23 @@ export async function resolveHostnameByDoh(
   const normalizedHostname = normalizeHostname(hostname);
   if (!normalizedHostname) return [];
 
+  const useCache = opts.useCache !== false;
+  const now = Date.now();
+  if (useCache) {
+    const cached = readDohCache(normalizedHostname, now);
+    if (cached) return [...cached];
+  }
+
   const endpoints = opts.endpoints?.length ? opts.endpoints : DEFAULT_DOH_ENDPOINTS;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const transport = opts.transport ?? defaultDohTransport;
 
   for (const endpoint of endpoints) {
     const addresses = await resolveEndpointAddresses(endpoint, normalizedHostname, timeoutMs, transport).catch(() => []);
-    if (addresses.length > 0) return addresses;
+    if (addresses.length > 0) {
+      if (useCache) writeDohCache(normalizedHostname, addresses, now);
+      return addresses;
+    }
   }
 
   return [];

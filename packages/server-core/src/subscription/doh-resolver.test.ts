@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { resolveHostnameByDoh, type DohTransportResponse } from "./doh-resolver";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clearDohCache, resolveHostnameByDoh, type DohTransportResponse } from "./doh-resolver";
 
 function dnsResponse(records: Array<{ type: "A" | "AAAA"; address: string }>): Uint8Array {
   const question = new Uint8Array([
@@ -51,6 +51,10 @@ function malformedAnswerName(firstNameByte: number): Uint8Array {
 }
 
 describe("RFC8484 DoH resolver", () => {
+  beforeEach(() => {
+    clearDohCache();
+  });
+
   it("posts DNS wire messages and returns A/AAAA addresses from the first usable endpoint", async () => {
     const transport = vi
       .fn()
@@ -99,6 +103,7 @@ describe("RFC8484 DoH resolver", () => {
       resolveHostnameByDoh("example.test", {
         endpoints: ["https://empty.example/dns-query"],
         transport: vi.fn().mockResolvedValue(ok(dnsResponse([]))),
+        useCache: false,
       })
     ).resolves.toEqual([]);
   });
@@ -153,5 +158,26 @@ describe("RFC8484 DoH resolver", () => {
     ).resolves.toEqual([]);
 
     expect(transport).toHaveBeenCalledTimes(8);
+  });
+
+  it("serves repeat lookups from the in-process cache unless caching is disabled", async () => {
+    const transport = vi
+      .fn()
+      .mockResolvedValueOnce(ok(dnsResponse([{ type: "A", address: "93.184.216.34" }])))
+      .mockResolvedValueOnce(ok(dnsResponse([])));
+
+    await expect(
+      resolveHostnameByDoh("cache.test", { endpoints: ["https://doh.example/dns-query"], transport })
+    ).resolves.toEqual(["93.184.216.34"]);
+    await expect(
+      resolveHostnameByDoh("cache.test", { endpoints: ["https://doh.example/dns-query"], transport })
+    ).resolves.toEqual(["93.184.216.34"]);
+    expect(transport).toHaveBeenCalledTimes(2);
+
+    transport.mockResolvedValue(ok(dnsResponse([])));
+    await expect(
+      resolveHostnameByDoh("cache.test", { endpoints: ["https://doh.example/dns-query"], transport, useCache: false })
+    ).resolves.toEqual([]);
+    expect(transport).toHaveBeenCalledTimes(4);
   });
 });

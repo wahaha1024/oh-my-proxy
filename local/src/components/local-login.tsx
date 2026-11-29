@@ -127,7 +127,7 @@ export function LocalLogin() {
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <Link href="/" className="inline-flex items-center gap-2">
-            <Image src="/logo.png" alt={SUBBOOST_SITE_NAME} width={72} height={72} className="rounded-3xl shadow-lg shadow-amber-500/25" />
+            <Image src="/logo.webp" alt={SUBBOOST_SITE_NAME} width={72} height={72} className="rounded-3xl shadow-lg shadow-amber-500/25" />
           </Link>
           <h1 className="text-2xl font-bold mt-4 text-white">欢迎使用 {SUBBOOST_SITE_NAME}</h1>
           <p className="text-white/50 mt-2">{setupRequired ? "初始化本地管理员账号" : "登录以使用订阅管理功能"}</p>

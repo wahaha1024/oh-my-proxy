@@ -9,6 +9,9 @@ type D1Database = { prepare(sql: string): Statement };
 type Queue = { send(body: unknown): Promise<void> };
 const bindings = env as unknown as { DB: D1Database; YAML_QUEUE: Queue };
 
+/** 与 wrangler 的 crons 保持一致：巡检间隔 10 分钟，避免每次 cron 都重复认领同一订阅。 */
+const AUTO_UPDATE_CHECK_INTERVAL_MS = 10 * 60_000;
+
 export async function enqueueDueAutoUpdates(now = new Date()): Promise<number> {
   if (now.getUTCMinutes() === 0) {
     await bindings.DB.prepare(`DELETE FROM "ManualRefreshJob" WHERE "createdAt" < ?`)
@@ -22,7 +25,7 @@ export async function enqueueDueAutoUpdates(now = new Date()): Promise<number> {
   }
   const nowIso = now.toISOString();
   const nowSeconds = Math.floor(now.getTime() / 1000);
-  const nextQueuedAt = new Date(now.getTime() + 5 * 60_000).toISOString();
+  const nextQueuedAt = new Date(now.getTime() + AUTO_UPDATE_CHECK_INTERVAL_MS).toISOString();
   const rows = await bindings.DB.prepare(`
     SELECT s."id" FROM "Subscription" s
     LEFT JOIN "SubscriptionAutoUpdateState" a ON a."subscriptionId" = s."id"

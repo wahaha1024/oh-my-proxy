@@ -29,6 +29,20 @@ const nextConfig = {
       },
       { source: "/:path*", headers: [...security, noStore] },
       {
+        // 静态品牌资源不带内容哈希，用 1 天强缓存 + 7 天 SWR，避免每次导航重复校验。
+        // Next 按数组顺序应用，后面的规则覆盖前面 /:path* 的 noStore。
+        source: "/logo.png",
+        headers: [...security, { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+      },
+      {
+        source: "/logo.webp",
+        headers: [...security, { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+      },
+      {
+        source: "/icons/:path*",
+        headers: [...security, { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+      },
+      {
         // 登录页 SSR 输出与访问者身份无关（鉴权由客户端 /api/auth/me 判定），
         // 允许边缘短缓存：把跨境每次 ~1s 的回源 TTFB 降到边缘 RTT。
         source: "/login",
