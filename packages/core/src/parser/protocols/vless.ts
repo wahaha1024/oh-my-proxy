@@ -350,10 +350,14 @@ export function parseVLESS(uri: string): VLESSNode {
 
   if (security === "reality") {
     const normalizedShortId = normalizeRealityShortId(sid);
+    const supportX25519Mlkem768 = parseBoolish(params.get("support-x25519mlkem768"));
+    const xudp = parseBoolish(params.get("xudp"));
     const realityOpts: Record<string, unknown> = {
       ...(pbk ? { "public-key": pbk } : {}),
       ...(normalizedShortId ? { "short-id": normalizedShortId } : {}),
       ...(spiderX ? { "_spider-x": spiderX } : {}),
+      ...(supportX25519Mlkem768 === true ? { "support-x25519mlkem768": true } : {}),
+      ...(xudp === true ? { xudp: true } : {}),
     };
     if (Object.keys(realityOpts).length > 0) {
       node["reality-opts"] = realityOpts;

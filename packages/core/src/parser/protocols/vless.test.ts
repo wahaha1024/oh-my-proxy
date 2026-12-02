@@ -330,6 +330,23 @@ describe("parseVLESS", () => {
     });
 
     expect(
+      parseVLESS(
+        `vless://${UUID}@reality-mlkem.example.com:443?security=reality&pbk=${publicKey}&sid=0eac5672&sni=www.microsoft.com&spx=%2Fspider&support-x25519mlkem768=true&xudp=true&fp=chrome&flow=xtls-rprx-vision#RealityMLKEM`
+      )
+    ).toMatchObject({
+      name: "RealityMLKEM",
+      tls: true,
+      "client-fingerprint": "chrome",
+      "reality-opts": {
+        "public-key": publicKey,
+        "short-id": "0eac5672",
+        "_spider-x": "/spider",
+        "support-x25519mlkem768": true,
+        xudp: true,
+      },
+    });
+
+    expect(
       parseVLESS(`vless://${UUID}@fronted.example.com:443?security=tls&headerType=http&sni=edge.example.com&path=/front`)
     ).toMatchObject({
       network: "http",

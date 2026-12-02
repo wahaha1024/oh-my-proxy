@@ -220,6 +220,8 @@ function buildVlessNode(
     node["reality-opts"] = {
       "public-key": publicKey,
       ...(shortId ? { "short-id": shortId } : {}),
+      ...(parseBooleanish(params["support-x25519mlkem768"]) === true ? { "support-x25519mlkem768": true } : {}),
+      ...(parseBooleanish(params.xudp) === true ? { xudp: true } : {}),
     };
     node["client-fingerprint"] = (clientFingerprint || "chrome") as string;
   }
