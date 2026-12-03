@@ -286,6 +286,8 @@ export interface CustomRuleSet {
   path: string;
   target: ProxyGroupRuleTarget;
   noResolve?: boolean;
+  /** 下游客户端拉取该规则集的间隔（秒）。缺省时跟随全局 ruleProviderInterval。 */
+  interval?: number;
 }
 
 export type BuiltinRuleEdit = {

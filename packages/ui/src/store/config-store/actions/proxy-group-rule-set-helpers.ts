@@ -27,6 +27,9 @@ export function normalizeRuleSetDraft(rule: RuleSetDraft): RuleSetDraft | null {
     behavior,
     path,
     ...(rule.noResolve || behavior === "ipcidr" ? { noResolve: true } : {}),
+    ...(typeof rule.interval === "number" && Number.isFinite(rule.interval)
+      ? { interval: Math.min(604800, Math.max(60, Math.trunc(rule.interval))) }
+      : {}),
   };
 }
 

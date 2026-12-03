@@ -69,6 +69,9 @@ function normalizeCustomRuleSet(item: unknown): CustomRuleSet | null {
   if (!id || !behavior || !path || !target || !isValidRuleSetPathOrUrl(path)) return null;
   const name = toTrimmedString(item.name) || id;
   const noResolve = typeof item.noResolve === "boolean" ? item.noResolve : undefined;
+  const interval = typeof item.interval === "number" && Number.isFinite(item.interval)
+    ? Math.min(604800, Math.max(60, Math.trunc(item.interval)))
+    : undefined;
   return {
     id,
     name,
@@ -76,6 +79,7 @@ function normalizeCustomRuleSet(item: unknown): CustomRuleSet | null {
     path,
     target,
     ...(noResolve !== undefined ? { noResolve } : {}),
+    ...(interval !== undefined ? { interval } : {}),
   };
 }
 

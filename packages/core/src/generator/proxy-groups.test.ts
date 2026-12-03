@@ -500,4 +500,57 @@ describe("proxy group generator", () => {
     expect(filteredReject?.proxies).toEqual(["REJECT", "DIRECT", "Korea Node"]);
     expect(groups.find((group) => group.name === "🐟 漏网之鱼")?.proxies).toContain("Direct Local");
   });
+
+  it("passes custom rule set URLs through and infers yaml/text/mrs formats with per-set interval", () => {
+    const providers = generateRuleProviders({
+      nodes: [node("Node A")],
+      enabledModules: [],
+      ruleProviderBaseUrl: "https://rules.example.com",
+      testUrl: "https://probe.example.com/204",
+      testInterval: 120,
+      customProxyGroups: [customGroup("direct-extra", "select")],
+      customRuleSets: [
+        {
+          id: "ext-yaml",
+          name: "YAML rules",
+          behavior: "domain",
+          path: "https://raw.githubusercontent.com/me/rules/main/domains.yaml",
+          target: { kind: "custom", id: "direct-extra" },
+          interval: 21600,
+        },
+        {
+          id: "ext-text",
+          name: "Text rules",
+          behavior: "domain",
+          path: "https://example.com/rules/domains.txt",
+          target: { kind: "custom", id: "direct-extra" },
+        },
+        {
+          id: "ext-mrs",
+          name: "MRS rules",
+          behavior: "ipcidr",
+          path: "geoip/custom.mrs",
+          target: { kind: "custom", id: "direct-extra" },
+        },
+      ],
+    });
+
+    expect(providers["ext-yaml"]).toMatchObject({
+      url: "https://raw.githubusercontent.com/me/rules/main/domains.yaml",
+      format: "yaml",
+      path: "./ruleset/ext-yaml.yaml",
+      interval: 21600,
+    });
+    expect(providers["ext-text"]).toMatchObject({
+      url: "https://example.com/rules/domains.txt",
+      format: "text",
+      path: "./ruleset/ext-text.txt",
+      interval: 86400,
+    });
+    expect(providers["ext-mrs"]).toMatchObject({
+      url: "https://rules.example.com/geoip/custom.mrs",
+      format: "mrs",
+      path: "./ruleset/ext-mrs.mrs",
+    });
+  });
 });

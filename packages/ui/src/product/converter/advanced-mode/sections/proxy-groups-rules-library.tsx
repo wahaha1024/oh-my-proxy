@@ -40,6 +40,10 @@ export function ProxyGroupsRulesLibrary() {
 
   const [selectedRules, setSelectedRules] = React.useState<RuleSetInfo[]>([]);
   const [addToGroupId, setAddToGroupId] = React.useState("");
+  const [externalUrl, setExternalUrl] = React.useState("");
+  const [externalName, setExternalName] = React.useState("");
+  const [externalBehavior, setExternalBehavior] = React.useState<"domain" | "ipcidr">("domain");
+  const [externalIntervalHours, setExternalIntervalHours] = React.useState("6");
   const {
     ruleSearchKeyword,
     setRuleSearchKeyword,
@@ -77,6 +81,44 @@ export function ProxyGroupsRulesLibrary() {
       ),
     [resolveModuleFullName],
   );
+
+  const addExternalRuleSet = React.useCallback(() => {
+    const rawUrl = externalUrl.trim();
+    if (!/^https?:\/\//i.test(rawUrl)) {
+      toast({ title: "URL 无效", description: "请填写 http(s) 开头的规则集地址。", variant: "warning" });
+      return;
+    }
+    if (!addToGroupId || addToGroupId.startsWith("__")) {
+      toast({ title: "请先选择目标分组", description: "先在下方「添加到」选择内置组或自定义组。", variant: "warning" });
+      return;
+    }
+    const groupId = addToGroupId.startsWith("custom:")
+      ? addToGroupId.slice("custom:".length)
+      : addToGroupId.slice("module:".length);
+    const behavior = externalBehavior === "ipcidr" ? "ipcidr" : "domain";
+    const fallbackName = (rawUrl.split(/[?#]/)[0].split("/").pop() || "external").replace(/\.(ya?ml|mrs|txt|list)$/i, "");
+    const name = externalName.trim() || fallbackName;
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "external";
+    const id = `ext-${slug}-${Math.random().toString(36).slice(2, 8)}`;
+    const hours = Number(externalIntervalHours);
+    const interval = Number.isFinite(hours) && hours > 0
+      ? Math.min(168, Math.max(1, Math.round(hours))) * 3600
+      : 21600;
+    addModuleRules(groupId, [{
+      id,
+      name,
+      behavior,
+      path: rawUrl,
+      interval,
+      ...(behavior === "ipcidr" ? { noResolve: true } : {}),
+    }]);
+    toast({
+      title: "已添加外部规则集",
+      description: "URL 会原样写入订阅，下游客户端按设定间隔自行拉取。",
+    });
+    setExternalUrl("");
+    setExternalName("");
+  }, [addModuleRules, addToGroupId, externalBehavior, externalIntervalHours, externalName, externalUrl]);
 
   React.useEffect(() => {
     if (addToGroupId.startsWith("module:")) {
@@ -649,6 +691,59 @@ export function ProxyGroupsRulesLibrary() {
               >
                 添加
               </Button>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-white/5 p-2 space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-white/80">方法二：外部规则集</span>
+                <span className="text-[9px] text-white/40">URL 原样下发，下游按间隔自行拉取</span>
+              </div>
+              <Input
+                value={externalUrl}
+                onChange={(e) => setExternalUrl(e.target.value)}
+                placeholder="https://raw.githubusercontent.com/user/repo/main/domains.yaml"
+                className="h-7 text-xs bg-white/5 border-white/10"
+              />
+              <div className="flex items-center gap-1.5">
+                <Input
+                  value={externalName}
+                  onChange={(e) => setExternalName(e.target.value)}
+                  placeholder="名称（可选）"
+                  className="h-7 text-xs bg-white/5 border-white/10"
+                />
+                <Select
+                  value={externalBehavior}
+                  onValueChange={(value) => setExternalBehavior(value === "ipcidr" ? "ipcidr" : "domain")}
+                >
+                  <SelectTrigger className="w-20 h-7 text-[10px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="domain" className="text-xs">域名</SelectItem>
+                    <SelectItem value="ipcidr" className="text-xs">IP 段</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Input
+                  value={externalIntervalHours}
+                  onChange={(e) => setExternalIntervalHours(e.target.value)}
+                  inputMode="numeric"
+                  placeholder="6"
+                  className="w-14 h-7 text-xs bg-white/5 border-white/10"
+                />
+                <span className="text-[10px] text-white/40 flex-shrink-0">小时</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={addExternalRuleSet}
+                  disabled={!externalUrl.trim() || !addToGroupId || addToGroupId.startsWith("__")}
+                  className="h-7 text-[10px] px-3 flex-shrink-0"
+                >
+                  添加
+                </Button>
+              </div>
+              <div className="text-[9px] text-white/35">
+                支持 .yaml / .yml / .mrs / .txt；目标分组使用上方「添加到」。
+              </div>
             </div>
           </div>
         )}

@@ -484,6 +484,18 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
 }
 
 /**
+ * 按 URL / 路径扩展名决定 rule-provider 的解析格式。
+ * 无扩展名或未知扩展名保持 mrs，兼容既有的内置规则集与旧配置。
+ */
+export function resolveCustomRuleSetFormat(path: string): "mrs" | "yaml" | "text" {
+  const clean = path.split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith(".mrs")) return "mrs";
+  if (clean.endsWith(".yaml") || clean.endsWith(".yml")) return "yaml";
+  if (clean.endsWith(".txt") || clean.endsWith(".list")) return "text";
+  return "mrs";
+}
+
+/**
  * 生成规则提供者配置
  */
 export function generateRuleProviders(options: ProxyGroupGenerateOptions): Record<string, RuleProvider> {
@@ -539,16 +551,19 @@ export function generateRuleProviders(options: ProxyGroupGenerateOptions): Recor
   }
 
   // 用户新增规则集统一由 customRuleSets 提供，不再挂在某个分流组对象上。
+  // URL 原样下发，下游客户端按 interval 自行拉取，内容不经过本服务。
   for (const ruleSet of customRuleSets) {
     if (customTargetIsDisabled(ruleSet.target, customProxyGroups)) continue;
     if (!ruleSet?.id || !ruleSet.path || providers[ruleSet.id]) continue;
+    const format = resolveCustomRuleSetFormat(ruleSet.path);
+    const extension = format === "mrs" ? "mrs" : format === "yaml" ? "yaml" : "txt";
     providers[ruleSet.id] = {
       type: "http",
       behavior: ruleSet.behavior,
       url: buildRuleSetUrlFromPath(ruleSet.path, ruleProviderBaseUrl),
-      path: `./ruleset/${ruleSet.id}.mrs`,
-      interval: ruleProviderInterval,
-      format: "mrs",
+      path: `./ruleset/${ruleSet.id}.${extension}`,
+      interval: ruleSet.interval ?? ruleProviderInterval,
+      format,
       ...ruleProviderProxy,
     };
   }

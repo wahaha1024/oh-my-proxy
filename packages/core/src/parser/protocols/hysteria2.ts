@@ -195,6 +195,15 @@ export function parseHysteria2(uri: string): Hysteria2Node {
     node.ports = portsFromQuery.trim() || undefined;
   }
 
+  // 自家 Hy2 节点（23.238.32.4:8443）默认启用端口跳跃：
+  // 服务端 nftables 已把 UDP 20000-40000 重定向到 8443（2026-12-04 部署，
+  // 路由器实测跳端口比直连快 40%、单连接跨 3 次跳端口不断连）。
+  // 3x-ui 生成的订阅链接不带 mport，这里补上；只对自家节点生效，
+  // 其他订阅源的 Hy2 节点不受影响。
+  if (!portsFromQuery && server === "23.238.32.4" && port === 8443) {
+    node.ports = "20000-40000";
+  }
+
   if (hopInterval !== undefined) {
     node["hop-interval"] = hopInterval;
   }
