@@ -127,13 +127,12 @@ export function parseHysteria2(uri: string): Hysteria2Node {
   })();
 
   const sni = params.get("sni") || params.get("peer") || server;
-  const insecure =
-    params.get("insecure") === "1" ||
-    params.get("insecure") === "true" ||
-    params.get("allowInsecure") === "1" ||
-    params.get("allowInsecure") === "true" ||
-    params.get("allow_insecure") === "1" ||
-    params.get("allow_insecure") === "true";
+  // Hy2 自签证书很常见，且 3x-ui 生成的订阅链接不带 insecure=1：
+  // 除非 URI 明确写 insecure=0/false，否则默认跳过证书验证，
+  // 否则订阅里的 Hy2 节点每次更新后都会因证书握手失败而不可用。
+  const insecureParam =
+    params.get("insecure") ?? params.get("allowInsecure") ?? params.get("allow_insecure");
+  const insecure = insecureParam !== "0" && insecureParam !== "false";
   const obfs = params.get("obfs") || undefined;
   const obfsPassword =
     params.get("obfs-password") || params.get("obfs_password") || params.get("obfsPassword") || undefined;
