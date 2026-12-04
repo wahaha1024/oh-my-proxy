@@ -26,7 +26,7 @@ vi.mock("@subboost/ui/components/ui/protocol-badge", () => ({
 }));
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));
 vi.mock("@subboost/core/node-name-template", () => ({
-  formatNodeNameFromTemplate: ({ originName, tag }: { originName: string; tag: string }) => `[${tag}] ${originName}`,
+  formatNodeNameFromTemplate: ({ originName, tag }: { originName: string; tag?: string }) => { const t = typeof tag === "string" ? tag.trim() : ""; return t ? `[${t}] ${originName}` : originName; },
 }));
 vi.mock("@subboost/ui/lib/utils", () => ({ cn: (...parts: unknown[]) => parts.filter(Boolean).join(" ") }));
 
