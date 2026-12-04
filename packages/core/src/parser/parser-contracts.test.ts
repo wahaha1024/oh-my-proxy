@@ -16,8 +16,10 @@ describe("parser public contracts", () => {
     expect(parseSubscription("   ")).toEqual({
       nodes: [],
       errors: [],
+      warnings: [],
       totalParsed: 0,
       totalFailed: 0,
+      totalWarnings: 0,
     });
   });
 
@@ -349,8 +351,10 @@ Direct Policy = direct
       down: "100mbps",
       ports: "1000-2000",
       obfs: "mask",
-      _obfs: "salamander",
-      tfo: true,
+      // fast-open 是 Mihomo hysteria v1 的 QUIC 层字段（不是通用 dialer 的 tfo）；
+      // obfs=salamander 是 Hy2 类型名，不是 v1 的 XPlus 密码，进 _rawQuery
+      "fast-open": true,
+      _rawQuery: { obfs: "salamander" },
     });
   });
 

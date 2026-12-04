@@ -212,13 +212,13 @@ describe("subscription link edge state", () => {
     hook = useHookHarness({ editingSubscription });
 
     await hook.handleCopyUrl();
-    expect(mocks.bag.state[7]).toBe(true);
+    expect(mocks.bag.state[8]).toBe(true);
     await vi.runAllTimersAsync();
 
     expect(mocks.bag.interactions.subscriptionLinkCopied).toHaveBeenCalledWith({
       flow: "update",
       mode: "quick",
     });
-    expect(mocks.bag.state[7]).toBe(false);
+    expect(mocks.bag.state[8]).toBe(false);
   });
 });

@@ -176,6 +176,20 @@ const quotaDisabledSubscription = {
   },
 };
 
+const expiringSubscription = {
+  ...subscription,
+  id: "sub-expiring",
+  name: "Expiring",
+  expire: Math.floor(Date.now() / 1000) + 2 * 24 * 60 * 60,
+};
+
+const expiredSubscription = {
+  ...subscription,
+  id: "sub-expired",
+  name: "Expired",
+  expire: Math.floor(Date.now() / 1000) - 26 * 60 * 60,
+};
+
 function createAdapter(overrides: Partial<DashboardSurfaceAdapter> = {}): DashboardSurfaceAdapter {
   return {
     loginHref: "/login",
@@ -338,6 +352,17 @@ describe("SubscriptionDashboardSurface", () => {
     expect(renderToStaticMarkup(mocks.toast.mock.calls.at(-1)?.[0].description)).toContain(
       "请减少导入节点或订阅源，或提高节点额度"
     );
+  });
+
+  it("shows expiry badges on subscription rows for soon and expired subscriptions", () => {
+    const html = renderSurface(createAdapter(), { 0: [expiringSubscription, expiredSubscription, subscription], 1: false }).html;
+    expect(html).toContain("Expiring");
+    expect(html).toContain("2 天后到期");
+    expect(html).toContain("Expired");
+    expect(html).toContain("已过期 2 天");
+    // 无到期信息的订阅不渲染任何提示文案。
+    expect(html).not.toContain("今天到期");
+    expect(html).not.toContain("3 天后到期");
   });
 
   it("renders persistent node quota warnings before and after automatic disablement", () => {

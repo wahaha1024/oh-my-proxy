@@ -10,6 +10,11 @@ import { decodeBase64 } from "../base64";
 import type { AnyTLSNode } from "@subboost/core/types/node";
 import { buildMihomoEchOptsFromShareValue } from "@subboost/core/mihomo/ech";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import {
+  applyCommonDialerOptions,
+  attachRawQuery,
+  collectRawQuery,
+} from "./raw-query";
 
 function parseBool(value: string): boolean | undefined {
   const normalized = value.trim().toLowerCase();
@@ -266,6 +271,64 @@ export function parseAnyTLS(uri: string): AnyTLSNode {
   if (paddingScheme) {
     node["padding-scheme"] = paddingScheme;
   }
+
+  // 通用拨号参数：udp 已在上面读过；这里补 tfo/mptcp/ip-version
+  const dialerConsumed = applyCommonDialerOptions(node as unknown as Record<string, unknown>, params, {
+    skip: ["udp"],
+  });
+
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(params, [
+      ...dialerConsumed,
+      "password",
+      "auth",
+      "auth_str",
+      "auth-str",
+      "security",
+      "type",
+      "network",
+      "transport",
+      "headerType",
+      "header_type",
+      "header-type",
+      "sni",
+      "peer",
+      "serverName",
+      "servername",
+      "alpn",
+      "fp",
+      "fingerprint",
+      "client-fingerprint",
+      "clientFingerprint",
+      "ech",
+      "allowInsecure",
+      "allow_insecure",
+      "insecure",
+      "udp",
+      "remarks",
+      "remark",
+      "pcs",
+      "pqv",
+      "idle-session-check-interval",
+      "idleSessionCheckInterval",
+      "idle-session-timeout",
+      "idleSessionTimeout",
+      "min-idle-session",
+      "minIdleSession",
+      "padding-scheme",
+      "paddingScheme",
+      "padding_scheme",
+      "tfo",
+      "fast-open",
+      "fast_open",
+      "fastOpen",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+    ])
+  );
 
   return node;
 }

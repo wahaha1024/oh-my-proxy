@@ -6,6 +6,7 @@ export type EditingSubscription = {
   name: string;
   autoUpdateInterval: number | null;
   smartNodeMatchingEnabled: boolean;
+  subscriptionUserInfoSource?: string | null;
 };
 
 export type EditingSubscriptionLoaderOptions = {

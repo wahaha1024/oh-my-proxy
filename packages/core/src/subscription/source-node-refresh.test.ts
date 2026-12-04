@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedNode } from "../types/node";
 import {
+  buildSourceNodesSnapshot,
   detachSourceNodesFromState,
+  diffSourceNodesSnapshot,
   mergeParsedSourceNodes,
+  normalizePreviousNodesSnapshots,
   prepareSourceParsedNodes,
+  restoreSourceNodesFromSnapshot,
 } from "./source-node-refresh";
+import { buildScopedNodeIdentityKey } from "../node-identity";
 import { ORIGIN_NAME_KEY, SOURCE_IDS_KEY } from "./node-source-state";
 import {
   mergeSubscriptionResponseInfo,
@@ -682,5 +687,142 @@ describe("subscription response info helpers", () => {
         isAdmin: false,
       })
     ).toBe(48 * 60 * 60);
+  });
+});
+
+describe("source import diff and rollback (Wave 2 E)", () => {
+  it("snapshots nodes with scoped keys and strips parser metadata", () => {
+    const snapshot = buildSourceNodesSnapshot(
+      "source-a",
+      [
+        ssNode("Alpha", { _meta: { source: "x" }, _originName: "Alpha", [SOURCE_IDS_KEY]: ["source-a"] }),
+        ssNode("Alpha", { _meta: { source: "x" }, _originName: "Alpha", [SOURCE_IDS_KEY]: ["source-a"] }),
+        ssNode("Beta"),
+      ],
+      1000
+    );
+
+    expect(snapshot).toMatchObject({ sourceId: "source-a", takenAt: 1000 });
+    // 同一指纹的重复节点只保留第一条。
+    expect(snapshot.nodes).toHaveLength(2);
+    expect(snapshot.nodes[0]).toMatchObject({ originName: "Alpha", name: "Alpha" });
+    expect(snapshot.nodes[0].node).not.toHaveProperty("_meta");
+    expect(snapshot.nodes[0].key).toBe(
+      buildScopedNodeIdentityKey("Alpha", snapshot.nodes[0].node)
+    );
+  });
+
+  it("diffs added/removed/modified by origin name and content key", () => {
+    const previous = buildSourceNodesSnapshot(
+      "s1",
+      [
+        ssNode("Keep", { _originName: "Keep", [SOURCE_IDS_KEY]: ["s1"] }),
+        ssNode("Changed", { server: "old.example.com", _originName: "Changed", [SOURCE_IDS_KEY]: ["s1"] }),
+        ssNode("Gone", { _originName: "Gone", [SOURCE_IDS_KEY]: ["s1"] }),
+      ],
+      2000
+    );
+
+    const diff = diffSourceNodesSnapshot(previous, [
+      ssNode("Keep", { _originName: "Keep", [SOURCE_IDS_KEY]: ["s1"] }),
+      // 只改显示名不算修改（内容指纹不含 name）。
+      {
+        ...ssNode("Changed", { server: "new.example.com", _originName: "Changed", [SOURCE_IDS_KEY]: ["s1"] }),
+        name: "Changed (renamed)",
+      },
+      ssNode("Fresh", { _originName: "Fresh", [SOURCE_IDS_KEY]: ["s1"] }),
+    ]);
+
+    expect(diff).toMatchObject({ sourceId: "s1", takenAt: 2000, added: 1, removed: 1, modified: 1 });
+    expect(diff.addedNames).toEqual(["Fresh"]);
+    expect(diff.removedNames).toEqual(["Gone"]);
+    expect(diff.modifiedNames).toEqual(["Changed"]);
+  });
+
+  it("pairs same-origin nodes in order when counting duplicates", () => {
+    const previous = buildSourceNodesSnapshot("s1", [
+      ssNode("Dup", { server: "a.example.com", password: "one", _originName: "Dup", [SOURCE_IDS_KEY]: ["s1"] }),
+      ssNode("Dup", { server: "a.example.com", password: "two", _originName: "Dup", [SOURCE_IDS_KEY]: ["s1"] }),
+    ]);
+
+    const diff = diffSourceNodesSnapshot(previous, [
+      ssNode("Dup", { server: "a.example.com", password: "one", _originName: "Dup", [SOURCE_IDS_KEY]: ["s1"] }),
+    ]);
+
+    expect(diff).toMatchObject({ added: 0, removed: 1, modified: 0 });
+    expect(diff.removedNames).toEqual(["Dup"]);
+  });
+
+  it("restores only the snapshotted source and keeps other sources", () => {
+    const previous = buildSourceNodesSnapshot(
+      "s1",
+      [
+        ssNode("A", { _originName: "A", [SOURCE_IDS_KEY]: ["s1"] }),
+        ssNode("B", { server: "b-old.example.com", _originName: "B", [SOURCE_IDS_KEY]: ["s1"] }),
+        ssNode("Shared", { _originName: "Shared", [SOURCE_IDS_KEY]: ["s1", "s2"] }),
+      ],
+      3000
+    );
+
+    const restored = restoreSourceNodesFromSnapshot(
+      [
+        ssNode("B", { server: "b-new.example.com", _originName: "B", [SOURCE_IDS_KEY]: ["s1"] }),
+        ssNode("New", { _originName: "New", [SOURCE_IDS_KEY]: ["s1"] }),
+        ssNode("Shared", { _originName: "Shared", [SOURCE_IDS_KEY]: ["s2"] }),
+        ssNode("Other", { _originName: "Other", [SOURCE_IDS_KEY]: ["s2"] }),
+      ],
+      "s1",
+      previous
+    );
+
+    expect(restored).not.toBeNull();
+    expect(restored?.restoredCount).toBe(3);
+    expect(restored?.nodes.map((node) => node.name)).toEqual(["A", "B", "Shared", "Other"]);
+    expect(restored?.nodes[1]).toMatchObject({ server: "b-old.example.com", _sourceIds: ["s1"] });
+    // Shared 被 s2 共享：只加回 s1，不重复追加。
+    expect(restored?.nodes[2]).toMatchObject({ _sourceIds: ["s2", "s1"] });
+    expect(restored?.renameMap.size).toBe(0);
+  });
+
+  it("renames restored nodes on name collision and reports the rename map", () => {
+    const previous = buildSourceNodesSnapshot("s1", [
+      ssNode("Taken", { _originName: "Taken", [SOURCE_IDS_KEY]: ["s1"] }),
+    ]);
+
+    const restored = restoreSourceNodesFromSnapshot(
+      // 同名但内容不同：不是同一节点，恢复时应追加并改名，而不是复用。
+      [ssNode("Taken", { server: "other.example.com" })],
+      "s1",
+      previous
+    );
+
+    expect(restored?.restoredCount).toBe(1);
+    expect(restored?.nodes.map((node) => node.name)).toEqual(["Taken", "Taken (2)"]);
+    expect(Array.from(restored?.renameMap.entries() ?? [])).toEqual([["Taken", "Taken (2)"]]);
+  });
+
+  it("returns null when the snapshot belongs to another source or is missing", () => {
+    const snapshot = buildSourceNodesSnapshot("s1", [ssNode("A")]);
+    expect(restoreSourceNodesFromSnapshot([], "s2", snapshot)).toBeNull();
+    expect(restoreSourceNodesFromSnapshot([], "s1", undefined)).toBeNull();
+    expect(restoreSourceNodesFromSnapshot([], "s1", null)).toBeNull();
+  });
+
+  it("normalizes persisted snapshots and drops invalid entries", () => {
+    const normalized = normalizePreviousNodesSnapshots({
+      s1: {
+        sourceId: "s1",
+        takenAt: 123,
+        nodes: [{ key: "k", originName: "A", name: "A", node: ssNode("A") }],
+      },
+      s2: { sourceId: "other", takenAt: 1, nodes: [] },
+      s3: "nope",
+      s4: { sourceId: "s4", takenAt: 5, nodes: [{ node: { name: "NoType" } }] },
+    });
+
+    expect(Object.keys(normalized)).toEqual(["s1", "s4"]);
+    expect(normalized.s1.takenAt).toBe(123);
+    expect(normalized.s1.nodes).toHaveLength(1);
+    expect(normalized.s4.nodes).toHaveLength(0);
   });
 });

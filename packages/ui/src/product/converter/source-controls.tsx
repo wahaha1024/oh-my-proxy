@@ -18,6 +18,10 @@ import {
 } from "@subboost/ui/components/ui/popover";
 import { cn } from "@subboost/ui/lib/utils";
 import { getSubscriptionUserInfoDisplay } from "@subboost/ui/product/subscription/subscription-userinfo-display";
+import {
+  SourceHealthBadge,
+  SourceHealthDetails,
+} from "@subboost/ui/product/subscription/source-health-badge";
 import type { SourceType, SubscriptionSource } from "@subboost/ui/store/config-store";
 import { sourceTypeInfo } from "./source-type-info";
 
@@ -69,26 +73,31 @@ export function SourceStatusPopover({
   source: SubscriptionSource;
   nodes: ParsedNode[];
 }) {
-  if (!source.parsed || source.nodeCount === undefined) return null;
-
   const userInfo = getSubscriptionUserInfoDisplay(source.subscriptionUserInfo, nodes);
   const hasUserInfo = Boolean(userInfo && (userInfo.traffic || userInfo.expire));
+  // 节点数为 0 或来源 id 丢失时 nodeCount 为 undefined，但只要源已解析、有流量
+  // 信息或有健康记录就显示弹窗，避免“节点被过滤/数量为 0 后流量也看不见”，
+  // 也避免失败的源连健康原因都看不到。
+  if (!source.parsed && !hasUserInfo && !source.lastFetch) return null;
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-auto gap-1 whitespace-nowrap rounded-full border border-green-500/50 bg-green-500/5 px-2 py-0.5 text-xs font-semibold text-green-300 hover:bg-green-500/10"
-          title="查看流量/到期"
-          aria-label="查看流量/到期"
-        >
-          ✓ {source.nodeCount} 节点
-          <Menu className="h-3 w-3 text-green-300/70" aria-hidden="true" />
-        </Button>
-      </PopoverTrigger>
+      <div className="flex items-center gap-1.5">
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-auto gap-1 whitespace-nowrap rounded-full border border-green-500/50 bg-green-500/5 px-2 py-0.5 text-xs font-semibold text-green-300 hover:bg-green-500/10"
+            title="查看流量/到期"
+            aria-label="查看流量/到期"
+          >
+            ✓ {source.nodeCount !== undefined ? `${source.nodeCount} 节点` : "订阅信息"}
+            <Menu className="h-3 w-3 text-green-300/70" aria-hidden="true" />
+          </Button>
+        </PopoverTrigger>
+        <SourceHealthBadge health={source.lastFetch} />
+      </div>
       <PopoverContent side="bottom" align="start" className="w-[260px] bg-black/90 p-3">
         <div className="space-y-2 text-xs">
           <div className="flex items-center gap-2">
@@ -98,11 +107,34 @@ export function SourceStatusPopover({
           {hasUserInfo && userInfo ? (
             <div className="space-y-1 text-white/60">
               {userInfo.traffic ? <p>已用流量：{userInfo.traffic}</p> : null}
+              {userInfo.total ? <p>总流量：{userInfo.total}</p> : null}
+              {userInfo.remaining ? <p>剩余流量：{userInfo.remaining}</p> : null}
               {userInfo.expire ? <p>到期时间：{userInfo.expire}</p> : null}
+              {userInfo.usagePercent !== null && userInfo.usagePercent !== undefined ? (
+                <div className="space-y-1 pt-1">
+                  <div
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+                    role="progressbar"
+                    aria-valuenow={userInfo.usagePercent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="流量已用占比"
+                  >
+                    <div
+                      className="h-full rounded-full bg-green-400"
+                      style={{ width: `${userInfo.usagePercent}%` }}
+                    />
+                  </div>
+                  <p>已用 {userInfo.usagePercent}%</p>
+                </div>
+              ) : null}
             </div>
           ) : (
             <p className="leading-relaxed text-white/60">暂无已用流量/到期时间信息</p>
           )}
+          <div className="border-t border-white/10 pt-2">
+            <SourceHealthDetails health={source.lastFetch} />
+          </div>
         </div>
         <PopoverArrow className="fill-black/90" />
       </PopoverContent>

@@ -1,5 +1,6 @@
 import type { ParsedNode } from "@subboost/core/types/node";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import { attachRawQuery, collectRawQuery } from "./raw-query";
 
 function parseBoolish(value: string | null): boolean | undefined {
   if (!value) return undefined;
@@ -60,6 +61,9 @@ export function parseSnell(uri: string): ParsedNode {
       ...(params.get("obfs-host") ? { host: params.get("obfs-host") } : {}),
       ...(params.get("obfs-uri") ? { path: params.get("obfs-uri") } : {}),
     };
+  } else if (obfs) {
+    // Mihomo snell 的 obfs-opts.mode 只认 http/tls；其它值以前直接丢弃，现在进 _rawQuery
+    attachRawQuery(node, { obfs });
   }
 
   const udp = parseBoolish(params.get("udp-relay"));
@@ -68,11 +72,41 @@ export function parseSnell(uri: string): ParsedNode {
   if (reuse !== undefined) node.reuse = reuse;
   const tfo = parseBoolish(params.get("fast-open")) ?? parseBoolish(params.get("tfo"));
   if (tfo !== undefined) node.tfo = tfo;
+  const mptcp = parseBoolish(params.get("mptcp"));
+  if (mptcp !== undefined) node.mptcp = mptcp;
+  const ipVersion = (params.get("ip-version") || params.get("ip_version") || params.get("ipVersion") || "").trim().toLowerCase();
+  if (ipVersion) node["ip-version"] = ipVersion;
 
   const shadowTlsVersion = Number.parseInt(params.get("shadow-tls-version") || "", 10);
   if (Number.isInteger(shadowTlsVersion)) node["shadow-tls-version"] = shadowTlsVersion;
   if (params.get("shadow-tls-sni")) node["shadow-tls-sni"] = params.get("shadow-tls-sni");
   if (params.get("shadow-tls-password")) node["shadow-tls-password"] = params.get("shadow-tls-password");
+
+  attachRawQuery(
+    node,
+    collectRawQuery(params, [
+      "psk",
+      "password",
+      "auth",
+      "auth_str",
+      "auth-str",
+      "version",
+      "obfs",
+      "obfs-host",
+      "obfs-uri",
+      "udp-relay",
+      "reuse",
+      "fast-open",
+      "tfo",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+      "shadow-tls-version",
+      "shadow-tls-sni",
+      "shadow-tls-password",
+    ])
+  );
 
   return node as unknown as ParsedNode;
 }

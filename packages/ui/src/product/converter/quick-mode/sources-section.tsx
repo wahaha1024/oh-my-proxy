@@ -1,4 +1,4 @@
-import { X, AlertCircle, Check, Loader2, Maximize2, ChevronUp, ChevronDown } from "lucide-react";
+import { X, AlertCircle, AlertTriangle, Check, Loader2, Maximize2, ChevronUp, ChevronDown } from "lucide-react";
 import { Button } from "@subboost/ui/components/ui/button";
 import { IconButton } from "@subboost/ui/components/ui/icon-button";
 import { Textarea } from "@subboost/ui/components/ui/textarea";
@@ -17,6 +17,7 @@ export function SourcesSection() {
     addSource,
     closeExpandedSourceEditor,
     error,
+    warnings,
     expandedSource,
     expandedSourcePreviewName,
     handleImportSource,
@@ -157,6 +158,24 @@ export function SourcesSection() {
           <div className="flex items-center gap-2 text-xs text-red-400 flex-shrink-0">
             <AlertCircle className="h-3.5 w-3.5" />
             {error}
+          </div>
+        )}
+        {warnings.length > 0 && (
+          <div className="space-y-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-300 flex-shrink-0">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>导入提示（{warnings.length} 条）：部分参数未被识别或已按近似方式处理，节点已保留</span>
+            </div>
+            <ul className="space-y-0.5 pl-5">
+              {warnings.slice(0, 5).map((warning) => (
+                <li key={warning} className="break-all list-disc">
+                  {warning}
+                </li>
+              ))}
+            </ul>
+            {warnings.length > 5 && (
+              <div className="pl-5 text-amber-400/80">还有 {warnings.length - 5} 条提示未展开</div>
+            )}
           </div>
         )}
         {nodeCount > 0 && (

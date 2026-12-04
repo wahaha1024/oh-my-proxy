@@ -18,6 +18,7 @@ vi.mock("@subboost/core/subscription/imported-node-controls", () => ({
 
 vi.mock("@subboost/core/subscription/node-name-filter", () => ({
   DEFAULT_NODE_NAME_FILTER_CONFIG: { enabled: false, excludeRegexes: [] },
+  DEFAULT_SOURCE_FILTER_RULES: [],
   resolveNodeNameFilter: mocks.resolveNodeNameFilter,
 }));
 
@@ -78,7 +79,8 @@ describe("computeGeneratedYamlResult", () => {
     expect(result).toEqual({ yaml: "generated yaml", error: null });
     expect(mocks.resolveNodeNameFilter).toHaveBeenCalledWith(
       nodes,
-      expect.objectContaining({ enabled: false, excludeRegexes: [] })
+      expect.objectContaining({ enabled: false, excludeRegexes: [] }),
+      expect.objectContaining({ sourceFilters: [] })
     );
     expect(mocks.stripImportedNodeControlFieldsFromList).toHaveBeenCalledWith(nodes);
     expect(mocks.generateClashYaml).toHaveBeenCalledWith(

@@ -133,6 +133,8 @@ export function SourceEditorDialog({
                   <p className="text-[11px] text-white/40">
                     有些订阅源不会直接返回 <span className="font-mono">subscription-userinfo</span>，但会提供独立的流量接口。
                     设置后，SubBoost 会在导入/刷新时额外抓取该接口，用来更新这个源自己的流量与到期快照。
+                    只有当机场把流量信息放在独立接口（订阅链接本身不返回该响应头）时才需要填这里；
+                    如果订阅链接本身已返回流量信息，留空即可，服务端不会额外抓取。
                   </p>
                 </div>
               ) : (

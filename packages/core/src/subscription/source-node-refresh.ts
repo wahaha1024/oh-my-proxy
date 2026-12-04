@@ -476,3 +476,321 @@ export function mergeParsedSourceNodes(
 
   return { nodes: nextNodes, renameMap };
 }
+
+// ---------------------------------------------------------------------------
+// 导入差异对比 + 回滚（Wave 2 E，分析报告第 10 项）
+//
+// 快照存放位置：订阅配置顶层字段 `previousNodesSnapshot`
+// （sourceId -> 上一版节点快照），服务端
+// normalizeSubscriptionConfigForPersistence 会透传顶层未知字段，因此无需
+// Prisma 迁移。不要把快照挂到单个 source 对象上：
+// normalizeSavedSourcesForPersistence 会按白名单过滤源字段，挂上去也会被丢掉。
+// 每个源只保留上一版（一版），重导入时整体覆盖，不无限增长。
+// ---------------------------------------------------------------------------
+
+export const PREVIOUS_NODES_SNAPSHOT_CONFIG_KEY = "previousNodesSnapshot";
+export const LAST_SOURCE_IMPORT_DIFFS_CONFIG_KEY = "lastSourceImportDiffs";
+
+export type SourceNodeSnapshotEntry = {
+  /** buildScopedNodeIdentityKey(originName, node)：originName + 节点内容。 */
+  key: string;
+  originName: string;
+  /** 拍快照时的节点显示名（用于差异列表展示）。 */
+  name: string;
+  /** 节点内容（已清洗：去掉 _meta 等导入控制字段，只保留恢复所需的字段）。 */
+  node: ParsedNode;
+};
+
+export type SourceNodesSnapshot = {
+  sourceId: string;
+  /** 拍快照的时间（毫秒时间戳）。 */
+  takenAt: number;
+  nodes: SourceNodeSnapshotEntry[];
+};
+
+/** config.previousNodesSnapshot：每个源只保留上一版快照。 */
+export type PreviousNodesSnapshots = Record<string, SourceNodesSnapshot>;
+
+export type SourceImportDiff = {
+  sourceId: string;
+  /** 对比的“上一版”快照的拍摄时间（毫秒时间戳）。 */
+  takenAt: number;
+  added: number;
+  removed: number;
+  modified: number;
+  addedNames: string[];
+  removedNames: string[];
+  modifiedNames: string[];
+};
+
+/** config.lastSourceImportDiffs：每个源最近一次导入的差异摘要。 */
+export type LastSourceImportDiffs = Record<string, SourceImportDiff>;
+
+export type RestoreSourceNodesResult = {
+  nodes: ParsedNode[];
+  /** 按快照恢复的节点条数（包括被其他源共享、只需加回 sourceId 的节点）。 */
+  restoredCount: number;
+  /** 恢复时因名字冲突被改名的映射（旧名 -> 新名），供调用方修复引用。 */
+  renameMap: Map<string, string>;
+};
+
+function sanitizeNodeForSnapshot(node: ParsedNode): ParsedNode {
+  const record = node as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    // _meta 是解析器元数据，恢复不需要；其它 _ 开头字段是导入控制字段，
+    // 只有 _originName（稳定身份）与 _sourceIds（来源归属）需要保留。
+    if (key === "_meta") continue;
+    if (key.startsWith("_") && key !== ORIGIN_NAME_KEY && key !== SOURCE_IDS_KEY) continue;
+    out[key] = value;
+  }
+  return out as unknown as ParsedNode;
+}
+
+function originNameOf(node: ParsedNode): string {
+  return getNodeOriginName(node).trim() || node.name;
+}
+
+function scopedKeyOf(node: ParsedNode): string {
+  return buildScopedNodeIdentityKey(originNameOf(node), node);
+}
+
+/**
+ * 对某源当前已有的节点拍快照。同一指纹的重复节点只保留第一条。
+ * 注意：快照存的是节点内容本身——订阅记录里本来就以同样方式持久化
+ * 整个节点列表（含节点凭证），快照没有引入新的敏感信息类别；
+ * 除节点内容外不存任何东西（不存源 URL、token、userinfo）。
+ */
+export function buildSourceNodesSnapshot(
+  sourceId: string,
+  nodes: ParsedNode[],
+  now: number = Date.now()
+): SourceNodesSnapshot {
+  const sid = (sourceId || "").trim();
+  const seen = new Set<string>();
+  const entries: SourceNodeSnapshotEntry[] = [];
+
+  for (const rawNode of nodes) {
+    const node = normalizeNodeOriginName(rawNode);
+    const originName = originNameOf(node);
+    if (!originName) continue;
+    const sanitized = sanitizeNodeForSnapshot(node);
+    const key = buildScopedNodeIdentityKey(originName, sanitized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ key, originName, name: node.name, node: sanitized });
+  }
+
+  return { sourceId: sid, takenAt: now, nodes: entries };
+}
+
+type DiffNodeView = {
+  contentKey: string;
+  name: string;
+};
+
+/**
+ * 按节点身份对比上一版快照与当前节点。
+ *
+ * 判定规则（与 mergeParsedSourceNodes 的匹配口径一致）：
+ * - 身份 = 节点 originName（buildScopedNodeIdentityKey 的 scope 部分）；
+ *   同一 originName 的多个节点按出现顺序逐个配对。
+ * - 新增：当前有、上一版没有的身份（同身份多出来的条数也算新增）。
+ * - 删除：上一版有、当前没有的身份（同身份少掉的条数也算删除）。
+ * - 修改：身份相同、但 buildNodeContentKey（指纹的内容部分）变了。
+ *   只改显示名不算修改（内容指纹本来就不含 name）。
+ */
+export function diffSourceNodesSnapshot(
+  snapshot: SourceNodesSnapshot,
+  currentNodes: ParsedNode[]
+): SourceImportDiff {
+  const groupOld = new Map<string, SourceNodeSnapshotEntry[]>();
+  for (const entry of snapshot.nodes) {
+    const list = groupOld.get(entry.originName) ?? [];
+    list.push(entry);
+    groupOld.set(entry.originName, list);
+  }
+
+  const groupNew = new Map<string, DiffNodeView[]>();
+  for (const rawNode of currentNodes) {
+    const node = normalizeNodeOriginName(rawNode);
+    const originName = originNameOf(node);
+    if (!originName) continue;
+    const list = groupNew.get(originName) ?? [];
+    list.push({ contentKey: buildNodeContentKey(node), name: node.name });
+    groupNew.set(originName, list);
+  }
+
+  const addedNames: string[] = [];
+  const removedNames: string[] = [];
+  const modifiedNames: string[] = [];
+
+  const origins = new Set([...groupOld.keys(), ...groupNew.keys()]);
+  for (const origin of origins) {
+    const oldList = groupOld.get(origin) ?? [];
+    const newList = groupNew.get(origin) ?? [];
+    const paired = Math.min(oldList.length, newList.length);
+    for (let i = 0; i < paired; i += 1) {
+      if (buildNodeContentKey(oldList[i].node) !== newList[i].contentKey) {
+        modifiedNames.push(oldList[i].name);
+      }
+    }
+    for (let i = paired; i < newList.length; i += 1) addedNames.push(newList[i].name);
+    for (let i = paired; i < oldList.length; i += 1) removedNames.push(oldList[i].name);
+  }
+
+  return {
+    sourceId: snapshot.sourceId,
+    takenAt: snapshot.takenAt,
+    added: addedNames.length,
+    removed: removedNames.length,
+    modified: modifiedNames.length,
+    addedNames,
+    removedNames,
+    modifiedNames,
+  };
+}
+
+/**
+ * 把某源的节点恢复到快照里的上一版，只动该源的节点：
+ * - 先把该源的 sourceId 从所有节点上剥掉（被其他源共享的节点保留下来，
+ *   只去掉该源的归属；只属于该源的节点被移除）。
+ * - 再把快照节点接回去：仍在列表里的同指纹节点只加回 sourceId，
+ *   其余按快照内容追加；追加时名字冲突用 makeUniqueName 改名。
+ * - 恢复的节点插回该源节点原来所在的位置（没有则追加到末尾）。
+ * 快照 sourceId 与传入的不一致时返回 null（调用方应按 sourceId 取快照）。
+ */
+export function restoreSourceNodesFromSnapshot(
+  stateNodes: ParsedNode[],
+  sourceId: string,
+  snapshot: SourceNodesSnapshot | null | undefined
+): RestoreSourceNodesResult | null {
+  const sid = (sourceId || "").trim();
+  if (!sid || !snapshot || snapshot.sourceId !== sid) return null;
+
+  const removed = new Set([sid]);
+  const stripped: ParsedNode[] = [];
+  let insertAt = -1;
+  for (const rawNode of stateNodes) {
+    const node = normalizeNodeOriginName(rawNode);
+    if (getNodeSourceIds(node).includes(sid)) {
+      if (insertAt < 0) insertAt = stripped.length;
+      const next = withoutNodeSourceIds(node, removed);
+      if (next) stripped.push(next);
+      continue;
+    }
+    stripped.push(node);
+  }
+
+  const strippedIndexByKey = new Map<string, number>();
+  stripped.forEach((node, index) => {
+    const key = scopedKeyOf(node);
+    if (!strippedIndexByKey.has(key)) strippedIndexByKey.set(key, index);
+  });
+
+  const usedNames = new Set(stripped.map((node) => node.name));
+  const renameMap = new Map<string, string>();
+  const toInsert: ParsedNode[] = [];
+  let restoredCount = 0;
+
+  for (const entry of snapshot.nodes) {
+    restoredCount += 1;
+    const snapshotNode = normalizeNodeOriginName(entry.node);
+    const existingIndex = strippedIndexByKey.get(entry.key) ?? strippedIndexByKey.get(scopedKeyOf(snapshotNode));
+    if (existingIndex !== undefined) {
+      const existing = stripped[existingIndex];
+      if (!getNodeSourceIds(existing).includes(sid)) {
+        stripped[existingIndex] = ({
+          ...(existing as unknown as Record<string, unknown>),
+          [SOURCE_IDS_KEY]: [...getNodeSourceIds(existing), sid],
+        } as unknown as ParsedNode);
+      }
+      continue;
+    }
+
+    const desiredName = snapshotNode.name || entry.name || entry.originName;
+    const finalName = makeUniqueName(desiredName, usedNames);
+    usedNames.add(finalName);
+    if (finalName !== snapshotNode.name) renameMap.set(snapshotNode.name, finalName);
+    toInsert.push(({
+      ...(snapshotNode as unknown as Record<string, unknown>),
+      name: finalName,
+      [ORIGIN_NAME_KEY]: entry.originName,
+      [SOURCE_IDS_KEY]: [sid],
+    } as unknown as ParsedNode));
+  }
+
+  const nodes =
+    toInsert.length === 0
+      ? stripped
+      : insertAt < 0
+        ? [...stripped, ...toInsert]
+        : [...stripped.slice(0, insertAt), ...toInsert, ...stripped.slice(insertAt)];
+
+  return { nodes, restoredCount, renameMap };
+}
+
+function isRecordLike(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isStorableNode(value: unknown): value is ParsedNode {
+  if (!isRecordLike(value)) return false;
+  return typeof value.name === "string" && typeof value.type === "string";
+}
+
+/**
+ * 校验并归一化从订阅配置里读回的 previousNodesSnapshot
+ * （非法条目直接丢弃；每个源只保留上一版）。
+ */
+export function normalizePreviousNodesSnapshots(value: unknown): PreviousNodesSnapshots {
+  if (!isRecordLike(value)) return {};
+  const out: PreviousNodesSnapshots = {};
+  for (const [sourceId, raw] of Object.entries(value)) {
+    const sid = (sourceId || "").trim();
+    if (!sid || !isRecordLike(raw)) continue;
+    if (typeof raw.sourceId === "string" && raw.sourceId.trim() && raw.sourceId.trim() !== sid) continue;
+    if (!Array.isArray(raw.nodes)) continue;
+    const takenAt =
+      typeof raw.takenAt === "number" && Number.isFinite(raw.takenAt) ? raw.takenAt : 0;
+    // 快照条目是 { key, originName, name, node }，节点在 entry.node 里；
+    // 裸节点数组也容忍（直接当节点用）。
+    const nodes: ParsedNode[] = [];
+    for (const item of raw.nodes as unknown[]) {
+      if (isRecordLike(item) && isStorableNode(item.node)) nodes.push(item.node);
+      else if (isStorableNode(item)) nodes.push(item);
+    }
+    const snapshot = buildSourceNodesSnapshot(sid, nodes);
+    snapshot.takenAt = takenAt;
+    out[sid] = snapshot;
+  }
+  return out;
+}
+
+/** 校验并归一化从订阅配置里读回的 lastSourceImportDiffs（非法条目直接丢弃）。 */
+export function normalizeLastSourceImportDiffs(value: unknown): LastSourceImportDiffs {
+  if (!isRecordLike(value)) return {};
+  const out: LastSourceImportDiffs = {};
+  for (const [sourceId, raw] of Object.entries(value)) {
+    const sid = (sourceId || "").trim();
+    if (!sid || !isRecordLike(raw)) continue;
+    if (typeof raw.sourceId === "string" && raw.sourceId.trim() && raw.sourceId.trim() !== sid) continue;
+    const toCount = (input: unknown): number =>
+      typeof input === "number" && Number.isFinite(input) && input >= 0 ? Math.floor(input) : 0;
+    const toNames = (input: unknown): string[] =>
+      Array.isArray(input)
+        ? input.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim())
+        : [];
+    out[sid] = {
+      sourceId: sid,
+      takenAt: typeof raw.takenAt === "number" && Number.isFinite(raw.takenAt) ? raw.takenAt : 0,
+      added: toCount(raw.added),
+      removed: toCount(raw.removed),
+      modified: toCount(raw.modified),
+      addedNames: toNames(raw.addedNames),
+      removedNames: toNames(raw.removedNames),
+      modifiedNames: toNames(raw.modifiedNames),
+    };
+  }
+  return out;
+}

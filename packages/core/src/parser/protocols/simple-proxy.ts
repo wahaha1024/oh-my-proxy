@@ -15,6 +15,7 @@ import type { SocksNode, HttpNode, SshNode } from "@subboost/core/types/node";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
 import { decodeBase64 } from "../base64";
 import { parseJsonObject, parseJsonStringMap } from "../json-utils";
+import { attachRawQuery, collectRawQuery } from "./raw-query";
 
 type SimpleProxyType = "http" | "https" | "socks5" | "socks4" | "ssh";
 type SimpleProxyNode = SocksNode | HttpNode | SshNode;
@@ -169,11 +170,32 @@ function applyStandardUrlQueryParams(node: SimpleProxyNode, params: URLSearchPar
 
   const hostKeyRaw = (params.get("host-key") || params.get("host_key") || params.get("hostKey") || "").trim();
   const privateKeyRaw = (params.get("private-key") || params.get("private_key") || params.get("privateKey") || "").trim();
+  const privateKeyPassphraseRaw = (
+    params.get("private-key-passphrase") ||
+    params.get("private_key_passphrase") ||
+    params.get("privateKeyPassphrase") ||
+    ""
+  ).trim();
+
+  // 通用拨号参数：tfo/mptcp/ip-version（各类型通用）；udp 见下各分支
+  const tfo =
+    parseBoolish(params.get("tfo") || params.get("fast-open") || params.get("fast_open") || params.get("fastOpen"));
+  if (tfo !== undefined) (node as unknown as Record<string, unknown>).tfo = tfo;
+  const mptcp = parseBoolish(params.get("mptcp"));
+  if (mptcp !== undefined) (node as unknown as Record<string, unknown>).mptcp = mptcp;
+  const ipVersion = (params.get("ip-version") || params.get("ip_version") || params.get("ipVersion") || "")
+    .trim()
+    .toLowerCase();
+  if (ipVersion) (node as unknown as Record<string, unknown>)["ip-version"] = ipVersion;
 
   if (node.type === "http" || node.type === "https") {
     if (sni) node.sni = sni;
     if (allowInsecure !== undefined) node["skip-cert-verify"] = allowInsecure;
     if (tlsVerification !== undefined) node["skip-cert-verify"] = !tlsVerification;
+
+    // http/https 的 udp 以前只对 socks 读，现在也读
+    const udp = parseBoolish(params.get("udp") || params.get("udp-relay") || params.get("udp_relay"));
+    if (udp !== undefined) (node as unknown as Record<string, unknown>).udp = udp;
 
     const headers = parseHeadersParam(params.get("headers") || params.get("header") || "");
     if (headers) node.headers = headers;
@@ -190,6 +212,7 @@ function applyStandardUrlQueryParams(node: SimpleProxyNode, params: URLSearchPar
 
   if (node.type === "ssh") {
     if (privateKeyRaw) node["private-key"] = privateKeyRaw;
+    if (privateKeyPassphraseRaw) node["private-key-passphrase"] = privateKeyPassphraseRaw;
     if (hostKeyRaw) {
       const list = hostKeyRaw
         .split(/[|,;]+/)
@@ -210,6 +233,53 @@ function applyStandardUrlQueryParams(node: SimpleProxyNode, params: URLSearchPar
     }
     if (allowInsecure !== undefined) (node as unknown as Record<string, unknown>)["skip-cert-verify"] = allowInsecure;
   }
+
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(params, [
+      "sni",
+      "peer",
+      "tls-name",
+      "tls_name",
+      "skip-cert-verify",
+      "skip_cert_verify",
+      "allowInsecure",
+      "allow_insecure",
+      "allow-insecure",
+      "insecure",
+      "tls-verification",
+      "host-key",
+      "host_key",
+      "hostKey",
+      "private-key",
+      "private_key",
+      "privateKey",
+      "private-key-passphrase",
+      "private_key_passphrase",
+      "privateKeyPassphrase",
+      "headers",
+      "header",
+      "udp",
+      "udp-relay",
+      "udp_relay",
+      "server-fingerprint",
+      "server_fingerprint",
+      "idle-timeout",
+      "idle_timeout",
+      "host-key-algorithms",
+      "host_key_algorithms",
+      "tfo",
+      "fast-open",
+      "fast_open",
+      "fastOpen",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+      "remark",
+      "remarks",
+    ])
+  );
 }
 
 function parseStandardUrl(
@@ -528,9 +598,13 @@ export function parseTelegramProxyLink(uri: string): SocksNode | HttpNode {
   const remarkRaw = url.searchParams.get("remark") || url.searchParams.get("remarks") || "";
   const name = safeDecodeFormUrlEncoded(remarkRaw) || `${kind.toUpperCase()}-${server}:${port}`;
 
-  if (kind === "socks") {
-    return buildNode("socks5", { name, server, port, username, password }) as SocksNode;
-  }
-
-  return buildNode(kind, { name, server, port, username, password }) as HttpNode;
+  const node =
+    kind === "socks"
+      ? (buildNode("socks5", { name, server, port, username, password }) as SocksNode)
+      : (buildNode(kind, { name, server, port, username, password }) as HttpNode);
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(url.searchParams, ["server", "port", "user", "pass", "remark", "remarks"])
+  );
+  return node;
 }

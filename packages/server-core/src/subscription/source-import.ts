@@ -1,5 +1,10 @@
 import { parseSubscription } from "@subboost/core/parser";
 import {
+  buildSourceNodesSnapshot,
+  diffSourceNodesSnapshot,
+  type SourceImportDiff,
+} from "@subboost/core/subscription/source-node-refresh";
+import {
   hasClientUpdatePlaceholderError,
   looksLikeClientUpdatePlaceholderNodes,
 } from "@subboost/core/parser/placeholder";
@@ -38,6 +43,13 @@ export type SourceImportRequest = {
   url: string;
   userinfoUrl?: string;
   userinfoUserAgent?: string;
+  /**
+   * 导入差异对比（Wave 2 E，可选）：调用方传入该源上一版已有的节点，
+   * 成功时返回新旧节点的差异摘要；不传则不计算差异。
+   * sourceId 仅用于给差异/快照打上来源标记，不参与抓取。
+   */
+  sourceId?: string;
+  previousNodes?: ParsedNode[];
 };
 
 export type SourceImportSuccess = {
@@ -46,6 +58,8 @@ export type SourceImportSuccess = {
   headers: Record<string, string>;
   parsedNodes: ParsedNode[];
   parseErrors: string[];
+  /** 仅当请求传入 previousNodes 时才有：新增/删除/修改的数量与名字。 */
+  diff?: SourceImportDiff;
 };
 
 export type SourceImportFailure = {
@@ -324,11 +338,19 @@ export async function importSubscriptionFromUrl(
     fetchText: options.fetchText,
   }, url);
 
+  const diff = Array.isArray(request.previousNodes)
+    ? diffSourceNodesSnapshot(
+        buildSourceNodesSnapshot(request.sourceId ?? "", request.previousNodes),
+        best.parsed.nodes
+      )
+    : undefined;
+
   return {
     ok: true,
     content: best.content,
     headers: { ...best.headers, ...supplementalHeaders },
     parsedNodes: best.parsed.nodes,
     parseErrors: best.parsed.errors,
+    ...(diff ? { diff } : {}),
   };
 }

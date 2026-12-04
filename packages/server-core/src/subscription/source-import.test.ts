@@ -451,3 +451,88 @@ describe("importSubscriptionFromUrl", () => {
     expect(result.publicReason).toBe("bad gateway");
   });
 });
+
+describe("importSubscriptionFromUrl import diff (Wave 2 E)", () => {
+  const yamlV1 = [
+    "proxies:",
+    "  - name: node-a",
+    "    type: trojan",
+    "    server: a.example.com",
+    "    port: 443",
+    "    password: secret",
+    "  - name: node-b",
+    "    type: trojan",
+    "    server: b-old.example.com",
+    "    port: 443",
+    "    password: secret",
+    "  - name: node-d",
+    "    type: trojan",
+    "    server: d.example.com",
+    "    port: 443",
+    "    password: secret",
+  ].join("\n");
+
+  const yamlV2 = [
+    "proxies:",
+    "  - name: node-a",
+    "    type: trojan",
+    "    server: a.example.com",
+    "    port: 443",
+    "    password: secret",
+    "  - name: node-b",
+    "    type: trojan",
+    "    server: b-new.example.com",
+    "    port: 443",
+    "    password: secret",
+    "  - name: node-c",
+    "    type: trojan",
+    "    server: c.example.com",
+    "    port: 443",
+    "    password: secret",
+  ].join("\n");
+
+  function fetchYaml(content: string) {
+    return async (): Promise<SourceImportTransportResult> => ({
+      ok: true,
+      content,
+      headers: {},
+    });
+  }
+
+  it("returns added/removed/modified counts when previousNodes are provided", async () => {
+    const first = await importSubscriptionFromUrl(
+      { url: "https://example.com/sub.yaml" },
+      { fetchText: fetchYaml(yamlV1) }
+    );
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const second = await importSubscriptionFromUrl(
+      { url: "https://example.com/sub.yaml", sourceId: "s1", previousNodes: first.parsedNodes },
+      { fetchText: fetchYaml(yamlV2) }
+    );
+
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.diff).toMatchObject({
+      sourceId: "s1",
+      added: 1,
+      removed: 1,
+      modified: 1,
+    });
+    expect(second.diff?.addedNames).toEqual(["node-c"]);
+    expect(second.diff?.removedNames).toEqual(["node-d"]);
+    expect(second.diff?.modifiedNames).toEqual(["node-b"]);
+  });
+
+  it("omits diff when no previousNodes are provided", async () => {
+    const result = await importSubscriptionFromUrl(
+      { url: "https://example.com/sub.yaml" },
+      { fetchText: fetchYaml(yamlV1) }
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.diff).toBeUndefined();
+  });
+});

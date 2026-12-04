@@ -19,6 +19,27 @@ interface ClashConfig {
   [key: string]: unknown;
 }
 
+/**
+ * 清洗 YAML 导入的 grpc-opts：旧版生成器写的 _grpcType/_grpcAuthority 不是 Mihomo 字段。
+ * _grpcAuthority 能顶上缺失的 grpc-service-name；_grpcType 无对应字段，丢弃
+ *（解析器侧已改为进 _rawQuery；YAML 导入路径没有 _rawQuery 收集点，这里只做清洗）。
+ */
+function normalizeImportedGrpcOpts(value: unknown): { "grpc-service-name"?: string } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...record };
+  const authority = typeof out._grpcAuthority === "string" ? out._grpcAuthority.trim() : "";
+  if (authority && typeof out["grpc-service-name"] !== "string") {
+    out["grpc-service-name"] = authority;
+  }
+  delete out._grpcType;
+  delete out._grpcAuthority;
+  for (const key of Object.keys(out)) {
+    if (key.startsWith("_")) delete out[key];
+  }
+  return Object.keys(out).length > 0 ? (out as { "grpc-service-name"?: string }) : undefined;
+}
+
 function applyWsEarlyDataInPlace(node: Record<string, unknown>) {
   if (String(node.network ?? "") !== "ws") return;
   const wsOpts = node["ws-opts"];
@@ -343,7 +364,7 @@ function normalizeNode(proxy: Record<string, unknown>): ParsedNode | null {
         },
         "ws-opts": proxy["ws-opts"] as { path?: string; headers?: Record<string, string> },
         "h2-opts": proxy["h2-opts"] as { host?: string[]; path?: string },
-        "grpc-opts": proxy["grpc-opts"] as { "grpc-service-name"?: string },
+        "grpc-opts": normalizeImportedGrpcOpts(proxy["grpc-opts"]),
       };
 
     case "vless": {
@@ -351,8 +372,16 @@ function normalizeNode(proxy: Record<string, unknown>): ParsedNode | null {
       const realityOpts = (() => {
         if (!realityRaw || typeof realityRaw !== "object") return undefined;
         const ro = realityRaw as Record<string, unknown>;
-        // 保留所有 reality-opts 里的字段，仅对 public-key/short-id 做轻量规范化，避免丢失 spider-x 等上游参数
+        // 保留所有 reality-opts 里的字段，仅对 public-key/short-id 做轻量规范化，避免丢失 spider-x 等上游参数；
+        // 旧版生成器写的 _spider-x 不是 Mihomo 字段，有 spider-x 就丢弃，没有就改名保留
         const out: Record<string, unknown> = { ...ro };
+        if (typeof out["_spider-x"] === "string") {
+          if (typeof out["spider-x"] !== "string" || !out["spider-x"].trim()) {
+            const spiderX = (out["_spider-x"] as string).trim();
+            if (spiderX) out["spider-x"] = spiderX;
+          }
+          delete out["_spider-x"];
+        }
 
         const publicKeyRaw = out["public-key"];
         if (typeof publicKeyRaw === "string") {
@@ -383,7 +412,7 @@ function normalizeNode(proxy: Record<string, unknown>): ParsedNode | null {
         },
         "h2-opts": proxy["h2-opts"] as { host?: string[]; path?: string },
         "ws-opts": proxy["ws-opts"] as { path?: string; headers?: Record<string, string> },
-        "grpc-opts": proxy["grpc-opts"] as { "grpc-service-name"?: string },
+        "grpc-opts": normalizeImportedGrpcOpts(proxy["grpc-opts"]),
         "xhttp-opts": proxy["xhttp-opts"] as XHttpOpts,
         "reality-opts": realityOpts,
       };
@@ -400,7 +429,7 @@ function normalizeNode(proxy: Record<string, unknown>): ParsedNode | null {
         alpn: proxy.alpn as string[],
         network: proxy.network as "tcp" | "ws" | "grpc",
         "ws-opts": proxy["ws-opts"] as { path?: string; headers?: Record<string, string> },
-        "grpc-opts": proxy["grpc-opts"] as { "grpc-service-name"?: string },
+        "grpc-opts": normalizeImportedGrpcOpts(proxy["grpc-opts"]),
       };
 
     case "anytls":
@@ -431,8 +460,12 @@ function normalizeNode(proxy: Record<string, unknown>): ParsedNode | null {
       };
 
     case "hysteria":
-    case "hy":
-      return {
+    case "hy": {
+      // 旧版解析器写的顶层 _obfs 不是 Mihomo 字段且生成端会过滤：有 obfs 就丢弃，没有就顶上
+      const legacyObfs = typeof proxy._obfs === "string" ? proxy._obfs.trim() : "";
+      const hysteriaObfs =
+        (typeof proxy.obfs === "string" && proxy.obfs.trim()) || legacyObfs || undefined;
+      const hysteriaNode = {
         ...baseNode,
         type: "hysteria",
         protocol: (proxy.protocol as string) || "udp",
@@ -443,10 +476,13 @@ function normalizeNode(proxy: Record<string, unknown>): ParsedNode | null {
         up: proxy.up as string,
         down: proxy.down as string,
         ports: ports as string,
-        obfs: proxy.obfs as string,
-        _obfs: proxy._obfs as string,
+        obfs: hysteriaObfs,
         tfo: proxy.tfo as boolean,
-      };
+      } as Record<string, unknown>;
+      // baseNode 透传了上游的 _obfs，必须删掉（不是 Mihomo 字段，生成端也会过滤）
+      delete hysteriaNode._obfs;
+      return hysteriaNode as unknown as ParsedNode;
+    }
 
     case "socks":
     case "socks5":

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { DEFAULT_NODE_NAME_TEMPLATE, formatNodeNameFromTemplate } from "@subboost/core/node-name-template";
+import { collectParseWarnings } from "@subboost/core/parser/protocols/raw-query";
 import { normalizeSubscriptionImportErrorInfo } from "@subboost/core/subscription/import-error";
 import type { ParsedNode } from "@subboost/core/types/node";
 import { getNodeSourceIds, useConfigStore, type SourceType, type SubscriptionSource } from "@subboost/ui/store/config-store";
@@ -115,6 +116,11 @@ export function useSubscriptionSourcesController({ mode }: Options) {
   const error = React.useMemo(
     () => normalizeSubscriptionImportErrorInfo(parseErrors[0] ?? null)?.message ?? null,
     [parseErrors]
+  );
+  /** 导入警告：节点未识别参数（"本节点有 N 个参数未被识别"）与降级/近似映射提示，随当前节点实时计算。 */
+  const warnings = React.useMemo(
+    () => collectParseWarnings(nodes as unknown as ReadonlyArray<Record<string, unknown>>),
+    [nodes]
   );
   const nodesBySourceId = React.useMemo(() => {
     const grouped = new Map<string, ParsedNode[]>();
@@ -284,6 +290,7 @@ export function useSubscriptionSourcesController({ mode }: Options) {
     addSource,
     closeExpandedSourceEditor,
     error,
+    warnings,
     expandedSource,
     expandedSourcePreviewName,
     handleImportSource,

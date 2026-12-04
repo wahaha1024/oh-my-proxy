@@ -7,6 +7,7 @@ import {
   normalizeSubscriptionName,
   normalizeSubscriptionNodeList,
   normalizeSubscriptionUrlList,
+  resolveEarliestSourceExpire,
   serializeSubscriptionDetailData,
   serializeSubscriptionSummaryData,
   validateSubscriptionNodeList,
@@ -267,5 +268,51 @@ describe("subscription CRUD shared helpers", () => {
         includeLastAttemptedAt: false,
       }).autoUpdateState
     ).not.toHaveProperty("lastAttemptedAt");
+  });
+
+  it("serializes the earliest per-source expire in the summary, ignoring invalid values", () => {
+    expect(resolveEarliestSourceExpire(undefined)).toBeNull();
+    expect(resolveEarliestSourceExpire([{ id: "a" }])).toBeNull();
+    expect(
+      resolveEarliestSourceExpire([
+        { id: "a", subscriptionUserInfo: { expire: 1780000000 } },
+        { id: "b", subscriptionUserInfo: { expire: 1770000000 } },
+        { id: "c", subscriptionUserInfo: { expire: "not-a-timestamp" } },
+        { id: "d", subscriptionUserInfo: { expire: 0 } },
+        // 毫秒级时间戳应折算成秒后参与比较（1775000000000ms = 1775000000s）。
+        { id: "e", subscriptionUserInfo: { expire: 1775000000000 } },
+      ])
+    ).toBe(1770000000);
+
+    const subscription = {
+      id: "sub-1",
+      name: "Saved",
+      token: "token-1",
+      isPrimary: true,
+      autoUpdateInterval: 3600,
+      createdAt: new Date("2026-06-01T00:00:00.000Z"),
+    };
+    expect(
+      serializeSubscriptionSummaryData(
+        subscription,
+        {
+          config: {
+            sources: [
+              { id: "a", subscriptionUserInfo: { expire: 1780000000 } },
+              { id: "b", subscriptionUserInfo: { expire: 1770000000 } },
+            ],
+          },
+          nodes: [],
+        },
+        { subscriptionUrl: "https://subboost.example/s/token-1" }
+      )
+    ).toMatchObject({ expire: 1770000000 });
+    expect(
+      serializeSubscriptionSummaryData(
+        subscription,
+        { config: { sources: [{ id: "a" }] }, nodes: [] },
+        { subscriptionUrl: "https://subboost.example/s/token-1" }
+      )
+    ).toMatchObject({ expire: null });
   });
 });

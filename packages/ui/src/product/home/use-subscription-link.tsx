@@ -31,6 +31,8 @@ import type { NodeNameFilterConfig } from "@subboost/core/subscription/node-name
 import { tryNormalizeSubscriptionUrlInput } from "@subboost/core/subscription/url-input";
 import { DEFAULT_NODE_NAME_TEMPLATE } from "@subboost/core/node-name-template";
 import { formatDateInBeijing } from "@subboost/core/time/beijing";
+import { getSubscriptionUserInfoDisplay } from "@subboost/ui/product/subscription/subscription-userinfo-display";
+import { normalizeSourceHealthInput } from "@subboost/ui/product/subscription/source-health-badge";
 import {
   useProductInteractionAdapter,
   type ProductInteractionResult,
@@ -44,7 +46,30 @@ type EditingSubscription = {
   name: string;
   autoUpdateInterval: number | null;
   smartNodeMatchingEnabled: boolean;
+  subscriptionUserInfoSource?: string | null;
 };
+
+export type SubscriptionUserInfoSourceOption = {
+  id: string;
+  label: string;
+};
+
+// 下拉框里的源名：优先用用户打的 tag，其次用订阅链接域名，最后截断显示内容。
+function getSubscriptionUserInfoSourceOptionName(source: SubscriptionSource): string {
+  if (typeof source.tag === "string" && source.tag.trim()) return source.tag.trim();
+  if (source.type === "url" && typeof source.content === "string") {
+    try {
+      const hostname = new URL(source.content.trim()).hostname;
+      if (hostname) return hostname;
+    } catch {
+      // 非标准 URL 时回退到内容截断
+    }
+  }
+  if (typeof source.content === "string" && source.content.trim()) {
+    return source.content.trim().slice(0, 40);
+  }
+  return "订阅源";
+}
 
 export type HomeSubscriptionSaveInput = {
   isEditing: boolean;
@@ -140,11 +165,28 @@ export function useSubscriptionLink({
   const [autoUpdateEnabled, setAutoUpdateEnabled] = React.useState(false);
   const [autoUpdateHours, setAutoUpdateHours] = React.useState(autoUpdatePolicy.defaultHours);
   const [smartNodeMatchingEnabled, setSmartNodeMatchingEnabled] = React.useState(true);
+  const [subscriptionUserInfoSource, setSubscriptionUserInfoSource] = React.useState<string | null>(null);
   const [isCreatingSubscription, setIsCreatingSubscription] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [saveRequirementDialog, setSaveRequirementDialog] = React.useState(false);
   const [subscriptionFlowMode, setSubscriptionFlowMode] = React.useState<ProductMode>("quick");
   const interactions = useProductInteractionAdapter();
+
+  // 订阅链接流量信息下拉框的选项：只有带流量/到期信息的源才列出，
+  // 每个选项显示“源名 · 已用 used/total · 到期 YYYY-MM-DD”。
+  const subscriptionUserInfoSourceOptions = React.useMemo<SubscriptionUserInfoSourceOption[]>(() => {
+    const options: SubscriptionUserInfoSourceOption[] = [];
+    for (const source of storeSources) {
+      const sourceNodes = nodes.filter((node) => getNodeSourceIds(node).includes(source.id));
+      const display = getSubscriptionUserInfoDisplay(source.subscriptionUserInfo, sourceNodes);
+      if (!display.traffic && !display.expire) continue;
+      const parts = [getSubscriptionUserInfoSourceOptionName(source)];
+      if (display.traffic) parts.push(`已用 ${display.traffic}`);
+      if (display.expire) parts.push(`到期 ${display.expire}`);
+      options.push({ id: source.id, label: parts.join(" · ") });
+    }
+    return options;
+  }, [nodes, storeSources]);
 
   const isEditingExistingSubscription = Boolean(editingSubscription);
   const loginHref = subscriptionAdapter?.loginHref ?? "/login";
@@ -195,6 +237,7 @@ export function useSubscriptionLink({
     setAutoUpdateEnabled(nextAutoUpdateEnabled);
     setAutoUpdateHours(nextAutoUpdateHours);
     setSmartNodeMatchingEnabled(editingSubscription?.smartNodeMatchingEnabled !== false);
+    setSubscriptionUserInfoSource(editingSubscription?.subscriptionUserInfoSource ?? null);
     setSubscriptionUrl("");
     setSubscriptionDialog(true);
   }, [autoUpdatePolicy.defaultHours, autoUpdatePolicy.minHours, editingSubscription, isEditingExistingSubscription]);
@@ -299,6 +342,10 @@ export function useSubscriptionLink({
 
     try {
       const nodeNameFilter: NodeNameFilterConfig = useConfigStore.getState().nodeNameFilter;
+      // 持久化节点过滤规则与导入差异快照（随订阅配置保存；空时不写，保持配置干净）。
+      const sourceFilters = useConfigStore.getState().sourceFilters;
+      const previousNodesSnapshot = useConfigStore.getState().previousNodesSnapshot;
+      const lastSourceImportDiffs = useConfigStore.getState().lastSourceImportDiffs;
       const subscriptionInfo: SubscriptionUserInfo = {};
       const sourceSubscriptionInfoById = new Map<string, SubscriptionUserInfo>();
       for (const source of storeSources) {
@@ -327,7 +374,16 @@ export function useSubscriptionLink({
             template,
             appliedTemplateId,
             smartNodeMatchingEnabled,
+            ...(subscriptionUserInfoSource ? { subscriptionUserInfoSource } : {}),
             nodeNameFilter,
+            // 持久化节点过滤规则（sourceFilters）与导入差异快照：空时不写。
+            ...(Array.isArray(sourceFilters) && sourceFilters.length > 0 ? { sourceFilters } : {}),
+            ...(previousNodesSnapshot && Object.keys(previousNodesSnapshot).length > 0
+              ? { previousNodesSnapshot }
+              : {}),
+            ...(lastSourceImportDiffs && Object.keys(lastSourceImportDiffs).length > 0
+              ? { lastSourceImportDiffs }
+              : {}),
             // 用于“我的订阅 → 编辑”恢复输入源（保留 YAML/节点链接/多个 URL 的顺序）
             sources: storeSources
             .filter((s) => typeof s?.content === "string" && s.content.trim())
@@ -350,6 +406,11 @@ export function useSubscriptionLink({
                   ...(hasSubscriptionUserInfo(sourceSubscriptionUserInfo)
                     ? { subscriptionUserInfo: sourceSubscriptionUserInfo }
                     : {}),
+                  // 最近一次抓取的健康记录（服务端 refresh 写入；编辑器保存时原样带回，不丢）。
+                  ...(() => {
+                    const lastFetch = normalizeSourceHealthInput(s.lastFetch);
+                    return lastFetch ? { lastFetch } : {};
+                  })(),
                   ...(s.type === "url" && s.useProxyProviders ? { useProxyProviders: true } : {}),
                   ...(s.type === "url" && typeof s.userinfoUrl === "string" && s.userinfoUrl.trim()
                     ? { userinfoUrl: tryNormalizeSubscriptionUrlInput(s.userinfoUrl) ?? s.userinfoUrl.trim() }
@@ -449,6 +510,7 @@ export function useSubscriptionLink({
             token,
             autoUpdateInterval: nextAutoUpdateInterval,
             smartNodeMatchingEnabled,
+            subscriptionUserInfoSource,
           });
         }
         trackSubscriptionMutation("success");
@@ -496,6 +558,7 @@ export function useSubscriptionLink({
     storeSources,
     subscriptionName,
     subscriptionAdapter,
+    subscriptionUserInfoSource,
     template,
     testInterval,
     testUrl,
@@ -535,6 +598,9 @@ export function useSubscriptionLink({
     autoUpdatePolicy: autoUpdatePolicy as AutoUpdateIntervalPolicy,
     smartNodeMatchingEnabled,
     setSmartNodeMatchingEnabled,
+    subscriptionUserInfoSource,
+    setSubscriptionUserInfoSource,
+    subscriptionUserInfoSourceOptions,
     isCreatingSubscription,
     copied,
     setCopied,

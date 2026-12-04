@@ -351,7 +351,13 @@ export function buildGenerateOptionsFromConfig(
 
   const dialerProxyGroups = normalizeDialerProxyGroups(config.dialerProxyGroups);
   const proxyGroupOrder = normalizeProxyGroupOrder(config.proxyGroupOrder);
-  const effectiveNodes = resolveNodeNameFilter(opts.nodes, config.nodeNameFilter).effectiveNodes;
+  // 全局节点名过滤 + 持久化 per-source 过滤规则（config.sourceFilters）：
+  // 刷新时 refreshedConfig 经 {...config, sources} 透传 sourceFilters，这里统一应用，
+  // 被规则排除的节点不进入最终节点列表。sources 传入供“标签”匹配查源的 tag。
+  const effectiveNodes = resolveNodeNameFilter(opts.nodes, config.nodeNameFilter, {
+    sourceFilters: config.sourceFilters,
+    sources: config.sources,
+  }).effectiveNodes;
   const groupListeners = normalizeGroupListeners(config.groupListeners);
   const sanitizedNodes = stripImportedNodeControlFieldsFromList(effectiveNodes);
   const proxyGroupAdvanced = isRecord(config.proxyGroupAdvanced)

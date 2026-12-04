@@ -7,6 +7,7 @@ import { FormField } from "@subboost/ui/components/ui/form-field";
 import { IconButton } from "@subboost/ui/components/ui/icon-button";
 import { Input } from "@subboost/ui/components/ui/input";
 import { Switch } from "@subboost/ui/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@subboost/ui/components/ui/select";
 import { SwitchField } from "@subboost/ui/components/ui/switch-field";
 import { SmartNodeMatchingHelp } from "@subboost/ui/components/subscription/smart-node-matching-help";
 import {
@@ -21,6 +22,10 @@ import {
   getAutoUpdateIntervalPolicyMinLabel,
   type AutoUpdateIntervalPolicy,
 } from "@subboost/core/subscription/auto-update-interval";
+import type { SubscriptionUserInfoSourceOption } from "@subboost/ui/product/home/use-subscription-link";
+
+// Radix Select 不允许空字符串作为选项值，用该哨兵表示“自动聚合”。
+const AUTO_USER_INFO_SOURCE_VALUE = "__auto__";
 
 type Props = {
   open: boolean;
@@ -35,6 +40,9 @@ type Props = {
   autoUpdatePolicy: AutoUpdateIntervalPolicy;
   smartNodeMatchingEnabled: boolean;
   setSmartNodeMatchingEnabled: (value: boolean) => void;
+  subscriptionUserInfoSource?: string | null;
+  setSubscriptionUserInfoSource?: (value: string | null) => void;
+  subscriptionUserInfoSourceOptions?: SubscriptionUserInfoSourceOption[];
   isCreatingSubscription: boolean;
   copied: boolean;
   isEditingExistingSubscription: boolean;
@@ -55,6 +63,9 @@ export function SubscriptionLinkDialog({
   autoUpdatePolicy,
   smartNodeMatchingEnabled,
   setSmartNodeMatchingEnabled,
+  subscriptionUserInfoSource = null,
+  setSubscriptionUserInfoSource,
+  subscriptionUserInfoSourceOptions = [],
   isCreatingSubscription,
   copied,
   isEditingExistingSubscription,
@@ -133,6 +144,36 @@ export function SubscriptionLinkDialog({
                   />
                 </FormField>
               )}
+
+              <div className="my-3 border-t border-white/10" />
+
+              <FormField
+                label="订阅链接流量信息"
+                description="选择后，客户端拉取订阅时显示该源的流量与到期信息；默认自动聚合全部来源"
+              >
+                <Select
+                  value={subscriptionUserInfoSource ?? AUTO_USER_INFO_SOURCE_VALUE}
+                  onValueChange={(value) =>
+                    setSubscriptionUserInfoSource?.(
+                      value === AUTO_USER_INFO_SOURCE_VALUE ? null : value
+                    )
+                  }
+                >
+                  <SelectTrigger aria-label="订阅链接流量信息">
+                    <SelectValue placeholder="自动聚合（默认）" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={AUTO_USER_INFO_SOURCE_VALUE} className="text-xs">
+                      自动聚合（默认）
+                    </SelectItem>
+                    {subscriptionUserInfoSourceOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id} className="text-xs">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
             </div>
 
             <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">

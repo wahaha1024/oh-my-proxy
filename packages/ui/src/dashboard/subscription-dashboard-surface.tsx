@@ -41,6 +41,7 @@ import {
   isNodeQuotaAutoUpdateDisabled,
 } from "@subboost/ui/dashboard/dashboard-auto-update-warning";
 import { SubscriptionSettingsDialog } from "@subboost/ui/dashboard/subscription-settings-dialog";
+import { ExpiryBadge } from "@subboost/ui/product/subscription/expiry-badge";
 import type { RefreshSubscriptionResponse, Subscription } from "@subboost/ui/dashboard/dashboard-types";
 
 type UpdateSettingsPayload = {
@@ -488,6 +489,7 @@ function SubscriptionRow({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h3 className="min-w-0 flex-1 truncate font-medium">{sub.name}</h3>
+            <ExpiryBadge expire={sub.expire} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-white/50">
             <span className="flex items-center gap-1">

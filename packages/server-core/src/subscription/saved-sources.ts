@@ -4,6 +4,10 @@ import {
   normalizeSubscriptionUserInfo,
   type SubscriptionUserInfo,
 } from "@subboost/core/subscription/subscription-userinfo";
+import {
+  normalizeSourceFetchHealth,
+  type SourceFetchHealth,
+} from "./source-health";
 
 export type SavedSourceType = "url" | "yaml" | "nodes";
 
@@ -15,6 +19,8 @@ export type SavedSource = {
   userinfoUrl?: string;
   userinfoUserAgent?: string;
   subscriptionUserInfo?: SubscriptionUserInfo;
+  /** 最近一次抓取的健康信息（Wave 2 D 路）；无记录表示从未抓取。 */
+  lastFetch?: SourceFetchHealth;
   tag?: string;
   nameTemplate?: string;
   nodePrefix?: string;
@@ -82,6 +88,7 @@ export function normalizeSavedSourcesForPersistence(
     const userinfoUrl = toTrimmedString(record.userinfoUrl);
     const userinfoUserAgent = toTrimmedString(record.userinfoUserAgent);
     const subscriptionUserInfo = normalizeSavedSourceUserInfo(record.subscriptionUserInfo);
+    const lastFetch = normalizeSourceFetchHealth(record.lastFetch);
     const tag = toTrimmedString(record.tag);
     const nameTemplate = toTrimmedString(record.nameTemplate);
     const nodePrefix = toTrimmedString(record.nodePrefix);
@@ -98,6 +105,7 @@ export function normalizeSavedSourcesForPersistence(
       ...(type === "url" && userinfoUrl ? { userinfoUrl: normalizeUrlContent(userinfoUrl) } : {}),
       ...(type === "url" && userinfoUserAgent ? { userinfoUserAgent } : {}),
       ...(subscriptionUserInfo ? { subscriptionUserInfo } : {}),
+      ...(lastFetch ? { lastFetch } : {}),
       ...(tag ? { tag } : {}),
       ...(nameTemplate ? { nameTemplate } : {}),
       ...(nodePrefix ? { nodePrefix } : {}),

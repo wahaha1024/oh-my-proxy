@@ -244,6 +244,26 @@ describe("useEditingSubscriptionLoader", () => {
                 enabled: true,
                 excludeRegexes: ["^Remote$"],
               },
+              sourceFilters: [
+                {
+                  id: "r1",
+                  scope: { kind: "all" },
+                  match: { kind: "protocol", value: " VLESS " },
+                  enabled: true,
+                },
+                {
+                  id: "bad",
+                  scope: { kind: "all" },
+                  match: { kind: "name-regex", value: "[" },
+                  enabled: true,
+                },
+                {
+                  id: "r2",
+                  scope: { kind: "source", sourceId: "source-url" },
+                  match: { kind: "tag", value: " TAG " },
+                  enabled: false,
+                },
+              ],
             },
           },
         })
@@ -299,6 +319,21 @@ describe("useEditingSubscriptionLoader", () => {
         enabled: true,
         excludeRegexes: ["^Remote$"],
       },
+      // 非法正则规则被丢弃，其余规则归一化后恢复（协议小写、匹配值去空格）。
+      sourceFilters: [
+        {
+          id: "r1",
+          scope: { kind: "all" },
+          match: { kind: "protocol", value: "vless" },
+          enabled: true,
+        },
+        {
+          id: "r2",
+          scope: { kind: "source", sourceId: "source-url" },
+          match: { kind: "tag", value: "TAG" },
+          enabled: false,
+        },
+      ],
       dnsYaml: "dns: {}",
       ruleProviderBaseUrl: "https://rules.example.com",
       testUrl: "https://test.example.com",

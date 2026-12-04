@@ -244,6 +244,83 @@ describe("subscription config utils", () => {
     });
   });
 
+  it("applies persisted source filters when generating", () => {
+    const vless = node({ name: "VLESS Node", type: "vless" });
+    const trojanA = node({ name: "Trojan A", type: "trojan", _sourceIds: ["src-a"] });
+    const trojanB = node({ name: "Trojan B", type: "trojan", _sourceIds: ["src-b"] });
+    const options = buildGenerateOptionsFromConfig(
+      {
+        sourceFilters: [
+          {
+            id: "no-vless",
+            scope: { kind: "all" },
+            match: { kind: "protocol", value: "vless" },
+            enabled: true,
+          },
+          {
+            id: "only-a-tag",
+            scope: { kind: "all" },
+            match: { kind: "tag", value: "机场B" },
+            enabled: true,
+          },
+        ],
+        sources: [
+          { id: "src-a", type: "url", content: "https://a.example.com/sub", tag: "机场A" },
+          { id: "src-b", type: "url", content: "https://b.example.com/sub", tag: "机场B" },
+        ],
+      },
+      { nodes: [vless, trojanA, trojanB] }
+    );
+
+    expect(options.nodes.map((item) => item.name)).toEqual(["Trojan A"]);
+  });
+
+  it("scopes source filters to one source id when generating", () => {
+    const fromA = node({ name: "Expired A", _sourceIds: ["src-a"] });
+    const fromB = node({ name: "Expired B", _sourceIds: ["src-b"] });
+    const options = buildGenerateOptionsFromConfig(
+      {
+        sourceFilters: [
+          {
+            id: "a-only",
+            scope: { kind: "source", sourceId: "src-a" },
+            match: { kind: "name-contains", value: "Expired" },
+            enabled: true,
+          },
+        ],
+      },
+      { nodes: [fromA, fromB] }
+    );
+
+    expect(options.nodes.map((item) => item.name)).toEqual(["Expired B"]);
+  });
+
+  it("ignores disabled source filters and drops invalid ones when generating", () => {
+    const expired = node({ name: "Expired" });
+    const kept = node({ name: "Fresh" });
+    const options = buildGenerateOptionsFromConfig(
+      {
+        sourceFilters: [
+          {
+            id: "off",
+            scope: { kind: "all" },
+            match: { kind: "name-contains", value: "Expired" },
+            enabled: false,
+          },
+          {
+            id: "bad",
+            scope: { kind: "all" },
+            match: { kind: "name-regex", value: "[" },
+            enabled: true,
+          },
+        ],
+      },
+      { nodes: [expired, kept] }
+    );
+
+    expect(options.nodes.map((item) => item.name)).toEqual(["Expired", "Fresh"]);
+  });
+
   it("rejects invalid persisted node-name filters", () => {
     expect(() =>
       buildGenerateOptionsFromConfig(

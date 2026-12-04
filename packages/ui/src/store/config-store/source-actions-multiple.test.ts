@@ -430,3 +430,46 @@ describe("createSourceActions parseMultipleSources", () => {
     expect(getState().sources[1]).not.toHaveProperty("parsed");
   });
 });
+
+describe("createSourceActions parseMultipleSources import diff (Wave 2 E)", () => {
+  beforeEach(resetSourceActionMocks);
+
+  it("snapshots each source and records per-source diffs on multi-source import", async () => {
+    mocks.fetchUrlContentInBrowser.mockResolvedValueOnce({
+      content: "url content",
+      headers: {},
+      parseResult: parseResult([node("Remote New")]),
+    });
+    mocks.parseSubscription.mockReturnValueOnce(
+      parseResult([node("Yaml Kept"), node("Yaml New")])
+    );
+
+    const sources = [
+      source({ id: "url-ok", type: "url", content: "https://example.com/ok" }),
+      source({ id: "yaml", type: "yaml", content: "proxies: []" }),
+    ];
+    const { actions, getState } = createHarness({
+      sources,
+      nodes: [
+        node("Remote Old", { _originName: "Remote Old", _sourceIds: ["url-ok"] }),
+        node("Yaml Kept", { _originName: "Yaml Kept", _sourceIds: ["yaml"] }),
+      ],
+    });
+
+    await actions.parseMultipleSources(sources);
+
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual([
+      "Remote New",
+      "Yaml Kept",
+      "Yaml New",
+    ]);
+    expect(getState().lastSourceImportDiffs["url-ok"]).toMatchObject({ added: 1, removed: 1, modified: 0 });
+    expect(getState().lastSourceImportDiffs.yaml).toMatchObject({ added: 1, removed: 0, modified: 0 });
+    expect(
+      getState().previousNodesSnapshot["url-ok"].nodes.map((entry: { originName: string }) => entry.originName)
+    ).toEqual(["Remote Old"]);
+    expect(
+      getState().previousNodesSnapshot.yaml.nodes.map((entry: { originName: string }) => entry.originName)
+    ).toEqual(["Yaml Kept"]);
+  });
+});

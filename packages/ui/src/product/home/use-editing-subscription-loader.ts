@@ -17,8 +17,14 @@ import {
 } from "@subboost/core/subscription/subscription-userinfo";
 import {
   normalizeNodeNameFilterConfig,
+  normalizeSourceFilterRules,
   type NodeNameFilterConfig,
 } from "@subboost/core/subscription/node-name-filter";
+import {
+  normalizeLastSourceImportDiffs,
+  normalizePreviousNodesSnapshots,
+} from "@subboost/core/subscription/source-node-refresh";
+import { normalizeSourceHealthInput } from "@subboost/ui/product/subscription/source-health-badge";
 import { useConfigStore } from "@subboost/ui/store/config-store";
 import { captureAuthConfigHandoff } from "@subboost/ui/store/config-store/auth-handoff";
 import { toast } from "@subboost/ui/components/ui/toaster";
@@ -150,6 +156,8 @@ export function useEditingSubscriptionLoader({
               const userinfoUrl = (item as any).userinfoUrl;
               const userinfoUserAgent = (item as any).userinfoUserAgent;
               const subscriptionUserInfo = normalizeSubscriptionUserInfo((item as any).subscriptionUserInfo);
+              // 源健康记录：只透传归一化后仍合法的，非法直接丢弃（不阻塞加载）。
+              const lastFetch = normalizeSourceHealthInput((item as any).lastFetch);
               const lastParsedTag = (item as any).lastParsedTag;
               const lastParsedNameTemplate = (item as any).lastParsedNameTemplate;
               const nodePrefix = (item as any).nodePrefix;
@@ -176,6 +184,8 @@ export function useEditingSubscriptionLoader({
                 nameTemplate: typeof nameTemplate === "string" && nameTemplate.trim() ? nameTemplate.trim() : undefined,
                 nodePrefix: typeof nodePrefix === "string" && nodePrefix.trim() ? nodePrefix.trim() : undefined,
                 subscriptionUserInfo: hasSubscriptionUserInfo(subscriptionUserInfo) ? subscriptionUserInfo : undefined,
+                // 最近一次抓取的健康记录（服务端 refresh 写入，随配置持久化）。
+                lastFetch: lastFetch ?? undefined,
                 useProxyProviders: t === "url" && useProxyProviders === true ? true : undefined,
                 userinfoUrl: normalizedUserinfoUrl,
                 userinfoUserAgent:
@@ -202,6 +212,8 @@ export function useEditingSubscriptionLoader({
               nameTemplate?: string;
               nodePrefix?: string;
               subscriptionUserInfo?: SubscriptionUserInfo;
+              // 最近一次抓取的健康记录（服务端 refresh 写入）。
+              lastFetch?: import("@subboost/ui/product/subscription/source-health-badge").SourceHealthInput;
               useProxyProviders?: boolean;
               userinfoUrl?: string;
               userinfoUserAgent?: string;
@@ -539,6 +551,8 @@ export function useEditingSubscriptionLoader({
             : null;
         const nodeNameFilterFromCfg: NodeNameFilterConfig =
           normalizeNodeNameFilterConfig(cfg.nodeNameFilter);
+        // 持久化节点过滤规则：宽容归一化，无效规则整条丢弃、其余保留。
+        const sourceFiltersFromCfg = normalizeSourceFilterRules(cfg.sourceFilters);
         const proxyGroupAdvancedModeEnabledFromCfg = resolveProxyGroupAdvancedModeEnabled({
           proxyGroupAdvancedModeEnabled: (cfg as any).proxyGroupAdvancedModeEnabled,
           customProxyGroups: customProxyGroupsFromCfg,
@@ -590,6 +604,10 @@ export function useEditingSubscriptionLoader({
           groupListeners: groupListenersFromCfg,
           appliedTemplateId: appliedTemplateIdFromCfg ?? state.appliedTemplateId,
           nodeNameFilter: nodeNameFilterFromCfg,
+          sourceFilters: sourceFiltersFromCfg,
+          // 导入差异快照：读回配置顶层的上一版快照与差异摘要（无效条目由归一化丢弃）。
+          previousNodesSnapshot: normalizePreviousNodesSnapshots((cfg as any).previousNodesSnapshot),
+          lastSourceImportDiffs: normalizeLastSourceImportDiffs((cfg as any).lastSourceImportDiffs),
           dnsYaml: typeof cfg.dnsYaml === "string" ? (cfg.dnsYaml as string) : state.dnsYaml,
           ruleProviderBaseUrl:
             typeof cfg.ruleProviderBaseUrl === "string" ? (cfg.ruleProviderBaseUrl as string) : state.ruleProviderBaseUrl,
@@ -617,6 +635,10 @@ export function useEditingSubscriptionLoader({
             name: sub.name || "未命名订阅",
             autoUpdateInterval,
             smartNodeMatchingEnabled: (cfg as any).smartNodeMatchingEnabled !== false,
+            ...(typeof (cfg as any).subscriptionUserInfoSource === "string" &&
+            (cfg as any).subscriptionUserInfoSource.trim()
+              ? { subscriptionUserInfoSource: (cfg as any).subscriptionUserInfoSource.trim() }
+              : {}),
           });
           setSubscriptionName(sub.name || "");
           setSubscriptionUrl("");

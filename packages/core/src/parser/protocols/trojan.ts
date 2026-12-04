@@ -8,6 +8,13 @@ import type { TrojanNode } from "@subboost/core/types/node";
 import { buildMihomoEchOptsFromShareValue } from "@subboost/core/mihomo/ech";
 import { splitWsPathEarlyData } from "../ws-early-data";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import {
+  addNodeWarning,
+  applyCommonDialerOptions,
+  attachRawQuery,
+  collectRawQuery,
+  parseRawBoolish,
+} from "./raw-query";
 
 function parseBoolish(value: string | null): boolean {
   if (!value) return false;
@@ -57,13 +64,23 @@ export function parseTrojan(uri: string): TrojanNode {
   const serviceName = params.get("serviceName") || params.get("service_name") || params.get("service-name") || "";
   const grpcMode = params.get("mode") || "";
   const grpcAuthority = params.get("authority") || "";
+  const tlsVerification = parseRawBoolish(params.get("tls-verification"));
   const allowInsecure =
     parseBoolish(params.get("allowInsecure")) ||
     parseBoolish(params.get("allow_insecure")) ||
     parseBoolish(params.get("allow-insecure")) ||
-    parseBoolish(params.get("insecure"));
+    parseBoolish(params.get("insecure")) ||
+    tlsVerification === false;
   const isHttpUpgrade = type === "httpupgrade";
   const echRaw = params.get("ech");
+
+  // Mihomo trojan 只支持 tcp/ws/grpc 三种 network：h2/http 无法表示，
+  // 明确报错，绝不静默降级为 tcp（h2/http 的 Trojan 需服务端配合，降级后连不上还难排查）。
+  if (type === "h2" || type === "http") {
+    throw new Error(
+      `不支持的 Trojan 传输层: type=${type}（Mihomo trojan 仅支持 tcp/ws/grpc，h2/http 无法映射）`
+    );
+  }
 
   const node: TrojanNode = {
     name,
@@ -96,12 +113,20 @@ export function parseTrojan(uri: string): TrojanNode {
   // 处理不同的传输层
   switch (type) {
     case "ws":
-    case "httpupgrade":
+    case "httpupgrade": {
       node.network = "ws";
       const { path: wsPath, earlyData } = splitWsPathEarlyData(path);
+      const wsHosts = host
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      // ws-opts 的 Host 只能写一个；多 host 时保留第一个，其余进 _rawQuery 保真
+      if (wsHosts.length > 1) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { host: host.trim() });
+      }
       node["ws-opts"] = {
         path: wsPath,
-        headers: host ? { Host: host } : undefined,
+        headers: wsHosts[0] ? { Host: wsHosts[0] } : undefined,
         ...(earlyData !== undefined
           ? {
               "early-data-header-name": "Sec-WebSocket-Protocol",
@@ -111,21 +136,87 @@ export function parseTrojan(uri: string): TrojanNode {
         ...(isHttpUpgrade ? { "v2ray-http-upgrade": true, "v2ray-http-upgrade-fast-open": true } : {}),
       } as TrojanNode["ws-opts"] & Record<string, unknown>;
       break;
+    }
 
     case "grpc":
       node.network = "grpc";
+      // grpc-service-name 来源优先级：serviceName > authority > path 派生；
+      // mode 在 Mihomo 里没有对应字段，进 _rawQuery 保真并警告。
       node["grpc-opts"] = {
-        "grpc-service-name": serviceName || path.replace(/^\//, ""),
-        ...(grpcMode ? { _grpcType: grpcMode } : {}),
-        ...(grpcAuthority ? { _grpcAuthority: grpcAuthority } : {}),
-      } as TrojanNode["grpc-opts"] & Record<string, unknown>;
+        "grpc-service-name": serviceName || grpcAuthority || path.replace(/^\//, ""),
+      };
+      if (grpcMode) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { mode: grpcMode });
+        addNodeWarning(
+          node as unknown as Record<string, unknown>,
+          `grpc mode=${grpcMode} 无法表示为 Mihomo 字段，已保留在 _rawQuery（不影响连接）`
+        );
+      }
+      if (grpcAuthority && serviceName) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { authority: grpcAuthority });
+      }
       break;
 
     case "tcp":
     default:
       node.network = "tcp";
+      // 未知 type 按 tcp 兜底是既有约定（见 more-protocols.test.ts），但要明确警告而非静默
+      if (type !== "tcp") {
+        addNodeWarning(
+          node as unknown as Record<string, unknown>,
+          `type=${type} 不被 Mihomo trojan 支持，已按 tcp 处理`
+        );
+        attachRawQuery(node as unknown as Record<string, unknown>, { type });
+      }
       break;
   }
+
+  // 通用拨号参数：udp（默认 true）、tfo、mptcp、ip-version
+  const dialerConsumed = applyCommonDialerOptions(node as unknown as Record<string, unknown>, params);
+
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(params, [
+      ...dialerConsumed,
+      "type",
+      "ws",
+      "sni",
+      "peer",
+      "alpn",
+      "fp",
+      "fingerprint",
+      "client-fingerprint",
+      "clientFingerprint",
+      "path",
+      "wspath",
+      "ws-path",
+      "host",
+      "obfsParam",
+      "obfs-host",
+      "serviceName",
+      "service_name",
+      "service-name",
+      "mode",
+      "authority",
+      "allowInsecure",
+      "allow_insecure",
+      "allow-insecure",
+      "insecure",
+      "tls-verification",
+      "ech",
+      "udp",
+      "udp-relay",
+      "udp_relay",
+      "tfo",
+      "fast-open",
+      "fast_open",
+      "fastOpen",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+    ])
+  );
 
   return node;
 }

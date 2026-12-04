@@ -11,6 +11,7 @@ import { decodeBase64, safeDecodeBase64 } from "../base64";
 import type { SSNode } from "@subboost/core/types/node";
 import { safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
 import { parseJsonObject } from "../json-utils";
+import { attachRawQuery, collectRawQuery, parseRawInt } from "./raw-query";
 
 function splitSsPluginParam(input: string): string[] {
   const out: string[] = [];
@@ -101,10 +102,18 @@ export function normalizeSsPlugin(
   // Clash/Mihomo: plugin: obfs, plugin-opts: { mode: tls, host: example.com }
   const mode = pickString(opts?.mode) || pickString(opts?.obfs);
   const host = pickString(opts?.host) || pickString(opts?.["obfs-host"]) || pickString(opts?.["obfs_host"]);
-
+  // obfs-uri 等其它 plugin opts 以前被丢弃；Mihomo 会忽略 plugin-opts 里的未知键，
+  // 保留下来不影响使用，还能保真（mode/host 仍是规范字段）。
   const nextOpts: Record<string, unknown> = {};
   if (mode) nextOpts.mode = mode;
   if (host) nextOpts.host = host;
+  for (const [key, value] of Object.entries(opts ?? {})) {
+    const normalizedKey = key.trim().toLowerCase();
+    if (normalizedKey === "mode" || normalizedKey === "obfs" || normalizedKey === "host" ||
+        normalizedKey === "obfs-host" || normalizedKey === "obfs_host") continue;
+    const text = pickString(value);
+    if (text) nextOpts[key.trim()] = text;
+  }
 
   return {
     plugin: "obfs",
@@ -295,10 +304,39 @@ export function parseSS(uri: string): SSNode {
   }
 
   if (queryParams) {
+    const udp = parseBoolish(queryParams.get("udp"));
+    if (udp !== undefined) node.udp = udp;
     const udpOverTcp = parseBoolish(queryParams.get("uot"));
+    // 显式 false 也保留（以前只写 true，uot=false/tfo=false 会被丢弃）
+    if (udpOverTcp !== undefined) node["udp-over-tcp"] = udpOverTcp;
+    const uotVersion = parseRawInt(
+      queryParams.get("uot-version") ?? queryParams.get("uot_version") ?? queryParams.get("udp-over-tcp-version")
+    );
+    if (uotVersion !== undefined) node["udp-over-tcp-version"] = uotVersion;
     const tfo = parseBoolish(queryParams.get("tfo"));
-    if (udpOverTcp) node["udp-over-tcp"] = true;
-    if (tfo) node.tfo = true;
+    if (tfo !== undefined) node.tfo = tfo;
+    const mptcp = parseBoolish(queryParams.get("mptcp"));
+    if (mptcp !== undefined) node.mptcp = mptcp;
+    const ipVersion = (queryParams.get("ip-version") || queryParams.get("ip_version") || queryParams.get("ipVersion") || "").trim().toLowerCase();
+    if (ipVersion) node["ip-version"] = ipVersion;
+
+    attachRawQuery(
+      node as unknown as Record<string, unknown>,
+      collectRawQuery(queryParams, [
+        "plugin",
+        "v2ray-plugin",
+        "uot",
+        "uot-version",
+        "uot_version",
+        "udp-over-tcp-version",
+        "tfo",
+        "udp",
+        "mptcp",
+        "ip-version",
+        "ip_version",
+        "ipVersion",
+      ])
+    );
   }
 
   return node;

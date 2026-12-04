@@ -2,6 +2,7 @@ import { buildNodeContentKey } from "@subboost/core/node-identity";
 import { isSubscriptionInfoNodeName } from "@subboost/core/subscription/info-node-name";
 import type { ParsedNode, ParseResult } from "@subboost/core/types/node";
 import { canonicalizeParsedNode } from "./canonical-fields";
+import { collectParseWarnings } from "./protocols/raw-query";
 import {
   CLIENT_UPDATE_PLACEHOLDER_ERROR,
   filterClientUpdatePlaceholderNodes,
@@ -76,11 +77,15 @@ export function normalizeParseResult(result: ParseResult, priorErrors: string[] 
       placeholderFiltered.filteredCount > 0 ? [CLIENT_UPDATE_PLACEHOLDER_ERROR] : []
     )
   );
+  // 警告按最终保留的节点重算（去重/过滤掉的节点不再提示）。
+  const warnings = collectParseWarnings(deduped.nodes as unknown as ReadonlyArray<Record<string, unknown>>);
 
   return {
     nodes: deduped.nodes,
     errors,
+    warnings,
     totalParsed: deduped.nodes.length,
     totalFailed: errors.length,
+    totalWarnings: warnings.length,
   };
 }

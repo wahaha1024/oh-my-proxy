@@ -2,6 +2,7 @@ import { parseSubscription } from "@subboost/core/parser";
 import { stripImportedNodeControlFields } from "@subboost/core/subscription/imported-node-controls";
 import {
   keepOnlyValidNodeSourceIds,
+  getNodeSourceIds,
   normalizeNodeOriginName,
 } from "@subboost/core/subscription/node-source-state";
 import {
@@ -27,6 +28,11 @@ import type { SubscriptionImportErrorCategory } from "@subboost/core/subscriptio
 import type { ParsedNode } from "@subboost/core/types/node";
 import { composeNodeNameRenameMaps } from "@subboost/core/subscription/node-name-references";
 import { mapWithConcurrency } from "./concurrency";
+import {
+  buildSourceFetchFailureHealth,
+  buildSourceFetchSuccessHealth,
+  type SourceFetchHealth,
+} from "./source-health";
 import { normalizeSavedSourcesForPersistence, type SavedSource, type SavedSourceType } from "./saved-sources";
 
 type UrlNodeFetchResult = {
@@ -147,6 +153,17 @@ export async function refreshNodeSnapshot(
     .map((node) => keepOnlyValidNodeSourceIds(node, validSourceIds))
     .filter(Boolean) as ParsedNode[];
 
+  // 本次刷新前各源保留的节点数：健康记录里 nodeCountChange 的基线。
+  // 注意：这里用的是刷新前的 storedNodes，不是上次健康记录里的 nodeCount，
+  // 因此用户手动删节点后变化量也不会算错。
+  const previousNodeCounts = new Map<string, number>();
+  for (const source of savedSources) {
+    previousNodeCounts.set(
+      source.id,
+      currentNodes.filter((node) => getNodeSourceIds(node).includes(source.id)).length
+    );
+  }
+
   const subscriptionInfo: SubscriptionResponseInfo = {};
   const profileWebPageUrlState: StableMetadataState = { conflicted: false };
   const planNameState: StableMetadataState = { conflicted: false };
@@ -167,11 +184,14 @@ export async function refreshNodeSnapshot(
     (source) => source.type === "url" && !source.useProxyProviders
   );
   const prefetchedUrlNodes = new Map<string, UrlNodeFetchResult | Error>();
+  // 各 URL 源抓取开始的时间戳（阶段 A 并发预取时记录，供健康记录算耗时）。
+  const fetchStartedAt = new Map<string, number>();
   if (urlSourcesToFetch.length > 0) {
     const results = await mapWithConcurrency(
       urlSourcesToFetch,
       resolveUrlFetchConcurrency(options.config),
       async (source) => {
+        fetchStartedAt.set(source.id, Date.now());
         try {
           return await options.fetchUrlNodes(source);
         } catch (error) {
@@ -245,6 +265,23 @@ export async function refreshNodeSnapshot(
       return next;
     });
   };
+
+  // 写入某源最近一次抓取的健康记录（Wave 2 D 路）。健康随 savedSources 一起
+  // 持久化；useProxyProviders 的源不走这里（不在 SubBoost 内拉取节点，保留旧值）。
+  const updateSourceFetchHealth = (sourceId: string, health: SourceFetchHealth) => {
+    refreshedSavedSources = refreshedSavedSources.map((source) =>
+      source.id === sourceId ? { ...source, lastFetch: health } : source
+    );
+  };
+
+  const previousNodeCountFor = (source: SavedSource): number | undefined => {
+    const counted = previousNodeCounts.get(source.id);
+    if (counted !== undefined) return counted;
+    return source.lastFetch?.nodeCount;
+  };
+
+  const countCurrentNodesForSource = (sourceId: string): number =>
+    currentNodes.filter((node) => getNodeSourceIds(node).includes(sourceId)).length;
 
   // 每个 URL 源对聚合用量的唯一贡献。写入即覆盖：同一个源先按主抓取响应头记账，
   // 专用 userinfo 抓取拿到更准确的口径后替换掉，最终只累加一次。
@@ -330,6 +367,22 @@ export async function refreshNodeSnapshot(
           httpStatus: errorInfo?.httpStatus ?? fetched.responseStatus,
           publicReason: fetched.publicReason ?? null,
         });
+        // 失败时旧节点会被保留，健康里的 nodeCount 记为保留数、变化为 0，
+        // 而不是归零（见 source-health.ts 的语义约定）。
+        const retainedNodeCount = previousNodeCountFor(source) ?? 0;
+        updateSourceFetchHealth(
+          source.id,
+          buildSourceFetchFailureHealth({
+            startedAt: fetchStartedAt.get(source.id) ?? Date.now(),
+            now: Date.now(),
+            httpStatus: errorInfo?.httpStatus ?? fetched.responseStatus,
+            nodeCount: retainedNodeCount,
+            previousNodeCount: retainedNodeCount,
+            errorMessage,
+            errorCategory: errorInfo?.category ?? (firstParseError ? "parse" : undefined),
+            publicReason: fetched.publicReason ?? null,
+          })
+        );
         continue;
       }
       recordSourceUserInfo(source.id, resolvedUserInfo);
@@ -358,12 +411,25 @@ export async function refreshNodeSnapshot(
       renameMap = composeNodeNameRenameMaps(renameMap, merged.renameMap);
       currentNodes = merged.nodes;
       updateSourceNodePrefix(source.id, source.nodePrefix);
+      // 注意：成功时 httpStatus 只有当 fetch 回调返回 responseStatus 时才有；
+      // 当前 local 回调成功路径未透传该字段（见回报），缺失时不写、不编造。
+      updateSourceFetchHealth(
+        source.id,
+        buildSourceFetchSuccessHealth({
+          startedAt: fetchStartedAt.get(source.id) ?? Date.now(),
+          now: Date.now(),
+          httpStatus: fetched.responseStatus,
+          nodeCount: countCurrentNodesForSource(source.id),
+          previousNodeCount: previousNodeCountFor(source),
+        })
+      );
       usedUrlFetch = true;
       refreshedSourceCount += 1;
       refreshedUrlSourceCount += 1;
       continue;
     }
 
+    const staticStartedAt = Date.now();
     try {
       const parsed = parseSubscription(source.content);
       const resolvedUserInfo = resolveSubscriptionUserInfo(undefined, parsed.nodes);
@@ -372,6 +438,18 @@ export async function refreshNodeSnapshot(
       }
       if (parsed.nodes.length === 0) {
         recordFailedSource(source, "未解析到可用节点", { errorCategory: "parse" });
+        const retainedNodeCount = previousNodeCountFor(source) ?? 0;
+        updateSourceFetchHealth(
+          source.id,
+          buildSourceFetchFailureHealth({
+            startedAt: staticStartedAt,
+            now: Date.now(),
+            nodeCount: retainedNodeCount,
+            previousNodeCount: retainedNodeCount,
+            errorMessage: "未解析到可用节点",
+            errorCategory: "parse",
+          })
+        );
         continue;
       }
       updateSourceSubscriptionInfo(source.id, resolvedUserInfo);
@@ -396,12 +474,34 @@ export async function refreshNodeSnapshot(
       renameMap = composeNodeNameRenameMaps(renameMap, merged.renameMap);
       currentNodes = merged.nodes;
       updateSourceNodePrefix(source.id, source.nodePrefix);
+      updateSourceFetchHealth(
+        source.id,
+        buildSourceFetchSuccessHealth({
+          startedAt: staticStartedAt,
+          now: Date.now(),
+          nodeCount: countCurrentNodesForSource(source.id),
+          previousNodeCount: previousNodeCountFor(source),
+        })
+      );
       refreshedSourceCount += 1;
       refreshedStaticSourceCount += 1;
     } catch (error) {
-      recordFailedSource(source, error instanceof Error ? error.message : "解析失败", {
+      const errorMessage = error instanceof Error ? error.message : "解析失败";
+      recordFailedSource(source, errorMessage, {
         errorCategory: "parse",
       });
+      const retainedNodeCount = previousNodeCountFor(source) ?? 0;
+      updateSourceFetchHealth(
+        source.id,
+        buildSourceFetchFailureHealth({
+          startedAt: staticStartedAt,
+          now: Date.now(),
+          nodeCount: retainedNodeCount,
+          previousNodeCount: retainedNodeCount,
+          errorMessage,
+          errorCategory: "parse",
+        })
+      );
     }
   }
 

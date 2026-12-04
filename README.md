@@ -45,6 +45,13 @@ Oh My Proxy 把「抓取来源 → 合并去重 → 套模板/分组/规则/DNS 
 | 自定义分组与规则 | DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / PROCESS-NAME / RULE-SET 等，规则可指向任意分组 |
 | 规则集可控 | 自定义基址（默认 GitHub raw，国内可换 jsDelivr）、刷新间隔、拉取时使用的代理组 |
 | 流量信息兼容 | 优先读 `Subscription-Userinfo`；来源只给「剩余流量」时回退推算总量，避免面板显示 0 |
+| 流量信息来源可选 | 多个来源各有流量时，可在订阅链接设置里指定用哪一个来源的流量信息作为最终订阅的 `subscription-userinfo`；默认自动聚合（求和、取最早到期） |
+| 转换保真 | 解析器补读各协议缺失参数（udp / tfo / mptcp / ip-version 等），未识别参数随节点保留并透传，导入时提示「本节点有 N 个参数未被识别」；生成端修正 Mihomo 不认的字段（`spider-x`、`grpc-service-name`、hysteria `obfs`），不再静默降级 |
+| 流量面板 | 来源流量弹窗显示总流量 / 剩余流量独立行与使用百分比进度条 |
+| 来源健康诊断 | 每个来源记录最近抓取时间、HTTP 状态、耗时、节点数变化；失败时给出可操作的原因与建议 |
+| 导入差异与回滚 | 重导入时按节点指纹对比，展示新增 / 删除 / 修改数，可一键回滚到上一版快照 |
+| 持久化过滤规则 | 节点过滤规则可按来源 / 标签 / 协议 / 正则持久化，刷新自动应用，界面显示被过滤数量 |
+| 到期提醒 | 订阅卡片与来源列表按各来源到期日显示「X 天后到期」「今天到期」「已过期 X 天」 |
 | 异步生成 + 缓存 | YAML 由 Queues 生成、D1 缓存，请求命中直接返回（带 `ETag` / `304`），cron 每 5 分钟巡检 |
 | 单管理员 + TOTP | 一次性令牌初始化，无公开注册；密码以 bcrypt 哈希 + 全局 pepper 存储，会话签名 JWT，来源敏感字段加密入库 |
 | 响应式界面 | 配置生成器、订阅管理、模板库、深浅色主题，桌面与移动端可用 |
@@ -177,6 +184,8 @@ flowchart LR
 | `ruleProviderProxy` | 拉取规则集时使用的代理组名（如 `⚡ 自动选择`）。Mihomo / Clash Verge 生效，部分客户端会忽略 |
 | `dnsYaml` | 完整 DNS 段，给了就整段替换默认；`fake-ip` / `redir-host` 均可 |
 | `nodeNameFilter` | 节点名排除正则，可用来滤掉机场塞进来的广告伪节点 |
+| `subscriptionUserInfoSource` | 最终订阅 `subscription-userinfo` 的流量来源：某个来源的 id，或空字符串表示自动聚合（默认） |
+| `sourceFilters` | 持久化节点过滤规则数组：`{ id, scope: { kind: "all" } \| { kind: "source", sourceId }, match: { kind: "name-contains" \| "name-regex" \| "protocol" \| "tag", value }, enabled }`，最多 50 条；全局 `nodeNameFilter` 先执行，再执行这些规则 |
 | `proxyGroupAdvanced` | 逐组高级筛选：`sourceIds` / `regions` / `includeRegex` / `excludeRegex` / `groupType` / `strategy` |
 | `customProxyGroups` / `customRules` | 自定义分组与自定义规则 |
 
@@ -188,6 +197,28 @@ flowchart LR
 - 调试时给订阅 URL 加 `?ts=<时间戳>` 可强制拿到新内容（跳过 `304`）。
 - 上游来源在生成阶段**并发抓取**（默认并发 4），合并仍按来源顺序，输出顺序不受抓取完成顺序影响。
 - 客户端兼容性：只有 Clash 系 UA（`clash.meta/1.19.24`、`Clash/v1.18.0` 等）才会从部分机场拿到 `Subscription-Userinfo`。来源可单独配置 `userinfoUserAgent` 指定抓流量信息用的 UA。
+
+## 订阅流量与来源管理
+
+### 流量信息来源
+
+多个上游来源各有自己的流量（已用 / 总量 / 到期），默认合并订阅的 `subscription-userinfo` 是自动聚合（求和、取最早到期）。不同账号的流量求和没有意义时，在订阅链接设置的「订阅链接流量信息」里从「自动聚合（默认）」改成某一个来源，生成的订阅链接就只展示该来源的 upload / download / total / expire；切回自动聚合即恢复聚合值。来源流量弹窗会显示总流量 / 剩余流量与使用百分比进度条。
+
+### 来源健康与刷新诊断
+
+每个来源记录最近一次抓取的时间、HTTP 状态、耗时与节点数变化；抓取失败时按原因分类（401/403、404、429、5xx、超时、DNS、连接拒绝等），并给出可操作的建议（如检查订阅链接是否过期、稍后重试）。
+
+### 导入差异对比与回滚
+
+重导入来源时按节点指纹对比，展示新增 / 删除 / 修改的数量；导入后可一键回滚到上一版快照（只恢复该来源的节点，不动其他来源）。只保留上一版快照，再次导入会覆盖。
+
+### 持久化节点过滤规则
+
+除全局 `nodeNameFilter` 正则外，还可以在节点管理区加按来源 / 标签 / 协议 / 正则的过滤规则，规则随订阅配置持久化，刷新自动应用，界面显示被过滤的节点数。名称匹配按节点原始名（`_originName`），不区分大小写。
+
+### 到期提醒
+
+订阅卡片与来源列表按各来源的到期日显示「X 天后到期」（3 天内）、「今天到期」「已过期 X 天」。页面提示为主，未接入 Webhook 通知。
 
 ## 使用限制
 

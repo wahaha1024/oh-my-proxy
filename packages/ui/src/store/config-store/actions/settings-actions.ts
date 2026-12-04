@@ -1,5 +1,5 @@
 import type { ConfigActions } from "../definitions";
-import { parseNodeNameFilterConfig } from "@subboost/core/subscription/node-name-filter";
+import { parseNodeNameFilterConfig, parseSourceFilterRules } from "@subboost/core/subscription/node-name-filter";
 import type { GetState, SetAndGenerateConfig, SetState } from "../store-types";
 
 type SettingsActions = Pick<
@@ -11,6 +11,7 @@ type SettingsActions = Pick<
   | "setTestInterval"
   | "setRuleProviderBaseUrl"
   | "setNodeNameFilter"
+  | "setSourceFilters"
   | "setProxyGroupAdvancedModeEnabled"
   | "setCnIpNoResolve"
   | "setExperimentalCnUseCnRuleSet"
@@ -49,6 +50,13 @@ export function createSettingsActions(
     setNodeNameFilter: (config) => {
       setAndGenerateConfig(() => ({
         nodeNameFilter: parseNodeNameFilterConfig(config),
+      }));
+    },
+
+    // 持久化节点过滤规则（sourceFilters）：严格校验后保存并重新生成配置。
+    setSourceFilters: (rules) => {
+      setAndGenerateConfig(() => ({
+        sourceFilters: parseSourceFilterRules(rules),
       }));
     },
 

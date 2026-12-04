@@ -12,6 +12,7 @@ const captures = vi.hoisted(() => ({
 
 vi.mock("lucide-react", () => ({
   Check: () => React.createElement("span", null, "check-icon"),
+  ChevronDown: () => React.createElement("span", null, "chevron-down-icon"),
   Copy: () => React.createElement("span", null, "copy-icon"),
   Link: () => React.createElement("span", null, "link-icon"),
   Loader2: () => React.createElement("span", null, "loading-icon"),

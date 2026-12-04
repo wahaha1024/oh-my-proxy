@@ -21,6 +21,7 @@ import { UnsavedPrompt } from "@subboost/ui/product/home/unsaved-prompt";
 import { VisualGraph } from "@subboost/ui/product/preview/visual-graph";
 import { YamlHighlight } from "@subboost/ui/product/preview/diff-highlight";
 import { SubscriptionLinkDialog } from "@subboost/ui/product/home/subscription-link-dialog";
+import type { SubscriptionUserInfoSourceOption } from "@subboost/ui/product/home/use-subscription-link";
 import { artisticTabsIconClassName, artisticTabsListClassName, artisticTabsTriggerClassName } from "@subboost/ui/components/ui/artistic-nav";
 import { useProductInteractionAdapter, type ProductMode } from "@subboost/ui/product/interactions";
 import { SUBBOOST_PRODUCT_DESCRIPTION, SUBBOOST_SITE_NAME } from "@subboost/ui/brand";
@@ -34,6 +35,7 @@ type EditingSubscription = {
   name: string;
   autoUpdateInterval: number | null;
   smartNodeMatchingEnabled: boolean;
+  subscriptionUserInfoSource?: string | null;
 };
 
 type SubscriptionLinkState = {
@@ -49,6 +51,9 @@ type SubscriptionLinkState = {
   autoUpdatePolicy: AutoUpdateIntervalPolicy;
   smartNodeMatchingEnabled: boolean;
   setSmartNodeMatchingEnabled: (value: boolean) => void;
+  subscriptionUserInfoSource: string | null;
+  setSubscriptionUserInfoSource: (value: string | null) => void;
+  subscriptionUserInfoSourceOptions: SubscriptionUserInfoSourceOption[];
   isCreatingSubscription: boolean;
   copied: boolean;
   saveRequirementDialog: boolean;
@@ -385,6 +390,9 @@ export function HomeLayout({
         autoUpdatePolicy={subscription.autoUpdatePolicy}
         smartNodeMatchingEnabled={subscription.smartNodeMatchingEnabled}
         setSmartNodeMatchingEnabled={subscription.setSmartNodeMatchingEnabled}
+        subscriptionUserInfoSource={subscription.subscriptionUserInfoSource}
+        setSubscriptionUserInfoSource={subscription.setSubscriptionUserInfoSource}
+        subscriptionUserInfoSourceOptions={subscription.subscriptionUserInfoSourceOptions}
         isCreatingSubscription={subscription.isCreatingSubscription}
         copied={subscription.copied}
         isEditingExistingSubscription={subscription.isEditingExistingSubscription}

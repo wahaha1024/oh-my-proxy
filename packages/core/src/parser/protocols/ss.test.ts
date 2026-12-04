@@ -69,9 +69,10 @@ describe("parseSS", () => {
     expect(invalidFlags).toMatchObject({
       name: "Flags",
       server: "flags.example.com",
+      // tfo=0 是显式 false，以前会被丢弃，现在保留（uot=maybe 无法解析，仍不写）
+      tfo: false,
     });
     expect(invalidFlags).not.toHaveProperty("udp-over-tcp");
-    expect(invalidFlags).not.toHaveProperty("tfo");
     expect(invalidJson).toMatchObject({
       name: "Plain",
       server: "plain.example.com",

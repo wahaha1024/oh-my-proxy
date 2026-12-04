@@ -47,7 +47,7 @@ describe("automatic refresh completion helpers", () => {
     const decision = resolveAutomaticRefreshCompletionDecision({
       target,
       currentAutoUpdateState,
-      prepared: makePrepared({ ok: false, reason: "all_sources_failed", nodeCount: 0 }),
+      prepared: makePrepared({ ok: false, reason: "all_sources_failed", nodeCount: 0, savedSources: [] }),
       attemptedAt,
       maxNodesPerSubscription: 100,
     });
@@ -76,7 +76,7 @@ describe("automatic refresh completion helpers", () => {
     const decision = resolveAutomaticRefreshCompletionDecision({
       target,
       currentAutoUpdateState,
-      prepared: makePrepared({ ok: false, reason: "empty_result", nodeCount: 0 }),
+      prepared: makePrepared({ ok: false, reason: "empty_result", nodeCount: 0, savedSources: [] }),
       attemptedAt,
       maxNodesPerSubscription: 100,
     });
@@ -101,6 +101,7 @@ describe("automatic refresh completion helpers", () => {
         reason: "node_quota_exceeded",
         nodeCount: 101,
         maxNodesPerSubscription: 100,
+        savedSources: [],
       }),
       attemptedAt,
       maxNodesPerSubscription: 100,
@@ -144,6 +145,7 @@ describe("automatic refresh completion helpers", () => {
         ok: false,
         reason: "node_quota_exceeded",
         nodeCount: 101,
+        savedSources: [],
       }),
       attemptedAt,
       maxNodesPerSubscription: 88,
@@ -157,7 +159,7 @@ describe("automatic refresh completion helpers", () => {
       resolveAutomaticRefreshCompletionDecision({
         target,
         currentAutoUpdateState,
-        prepared: makePrepared({ ok: false, reason: "unexpected" as never, nodeCount: 0 }),
+        prepared: makePrepared({ ok: false, reason: "unexpected" as never, nodeCount: 0, savedSources: [] }),
         attemptedAt,
         maxNodesPerSubscription: 100,
       })

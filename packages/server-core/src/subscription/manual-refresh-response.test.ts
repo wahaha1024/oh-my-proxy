@@ -32,6 +32,7 @@ describe("manual refresh response helpers", () => {
       ok: false,
       reason: "all_sources_failed",
       nodeCount: 0,
+      savedSources: [],
     };
 
     expect(buildManualRefreshFailureResponse({ refreshResult, maxNodesPerSubscription: 100 })).toEqual({
@@ -48,6 +49,7 @@ describe("manual refresh response helpers", () => {
       ok: false,
       reason: "empty_result",
       nodeCount: 0,
+      savedSources: [],
     };
 
     expect(buildManualRefreshFailureResponse({ refreshResult, maxNodesPerSubscription: 100 })).toEqual({
@@ -65,6 +67,7 @@ describe("manual refresh response helpers", () => {
       reason: "node_quota_exceeded",
       nodeCount: 101,
       maxNodesPerSubscription: 50,
+      savedSources: [],
     };
 
     expect(buildManualRefreshFailureResponse({ refreshResult, maxNodesPerSubscription: 100 })).toEqual({

@@ -9,6 +9,13 @@
 import type { Hysteria2Node } from "@subboost/core/types/node";
 import { normalizePortsSpec, pickStablePortFromPorts } from "../port-spec";
 import { safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import {
+  applyCommonDialerOptions,
+  attachRawQuery,
+  collectRawQuery,
+  parseRawBoolish,
+  parseRawInt,
+} from "./raw-query";
 
 function parseHopIntervalParam(params: URLSearchParams, keys: string[]): number | string | undefined {
   for (const key of keys) {
@@ -160,15 +167,80 @@ export function parseHysteria2(uri: string): Hysteria2Node {
     node["skip-cert-verify"] = true;
   }
 
+  // Mihomo hysteria2 只认 obfs=salamander（且必须配 obfs-password）；
+  // 其它 obfs 值以前直接丢弃，现在进 _rawQuery 保真，不写进 YAML。
   if (obfs && obfs === "salamander" && !obfsPassword) {
     throw new Error("Hysteria2 salamander obfs 缺少 obfs-password");
   }
 
-  if (obfs && obfs === "salamander") {
+  if (obfs === "salamander") {
     node.obfs = obfs;
-    if (obfsPassword) {
-      node["obfs-password"] = obfsPassword;
+  } else if (obfs) {
+    attachRawQuery(node as unknown as Record<string, unknown>, { obfs });
+  }
+  if (obfsPassword) {
+    node["obfs-password"] = obfsPassword;
+  }
+
+  // ca/ca-str、cwnd、udp-mtu、四档 receive-window 是 Mihomo hysteria2 的正式字段
+  const ca = params.get("ca") || undefined;
+  if (ca) node.ca = ca;
+  const caStr = params.get("ca-str") || params.get("ca_str") || params.get("caStr") || undefined;
+  if (caStr) node["ca-str"] = caStr;
+  const cwnd = parseRawInt(params.get("cwnd"));
+  if (cwnd !== undefined) node.cwnd = cwnd;
+  const udpMtu = parseRawInt(params.get("udp-mtu") || params.get("udp_mtu") || params.get("udpMtu"));
+  if (udpMtu !== undefined) node["udp-mtu"] = udpMtu;
+  const recvWindowInt = (key: string, ...aliases: string[]): number | undefined => {
+    for (const k of [key, ...aliases]) {
+      const value = parseRawInt(params.get(k));
+      if (value !== undefined) return value;
     }
+    return undefined;
+  };
+  const initialStreamRecvWindow = recvWindowInt(
+    "initial-stream-receive-window",
+    "initial_stream_receive_window",
+    "initialStreamReceiveWindow"
+  );
+  if (initialStreamRecvWindow !== undefined) {
+    node["initial-stream-receive-window"] = initialStreamRecvWindow;
+  }
+  const maxStreamRecvWindow = recvWindowInt(
+    "max-stream-receive-window",
+    "max_stream_receive_window",
+    "maxStreamReceiveWindow"
+  );
+  if (maxStreamRecvWindow !== undefined) node["max-stream-receive-window"] = maxStreamRecvWindow;
+  const initialConnRecvWindow = recvWindowInt(
+    "initial-connection-receive-window",
+    "initial_connection_receive_window",
+    "initialConnectionReceiveWindow"
+  );
+  if (initialConnRecvWindow !== undefined) {
+    node["initial-connection-receive-window"] = initialConnRecvWindow;
+  }
+  const maxConnRecvWindow = recvWindowInt(
+    "max-connection-receive-window",
+    "max_connection_receive_window",
+    "maxConnectionReceiveWindow"
+  );
+  if (maxConnRecvWindow !== undefined) node["max-connection-receive-window"] = maxConnRecvWindow;
+
+  // Mihomo hysteria2 没有 recv-window（裸值，无法对应到四档窗口）、
+  // disable-mtu-discovery 字段：进 _rawQuery 保真，不硬编字段名。
+  // fast-open/tfo 按通用 dialer 的 tfo 记（Mihomo 各出站通用拨号参数）。
+  const bareRecvWindow = params.get("recv-window") || params.get("recv_window") || params.get("recvWindow");
+  if (bareRecvWindow?.trim()) {
+    attachRawQuery(node as unknown as Record<string, unknown>, { "recv-window": bareRecvWindow.trim() });
+  }
+  const disableMtuDiscovery = parseRawBoolish(
+    params.get("disable-mtu-discovery") ?? params.get("disable_mtu_discovery") ?? params.get("disableMtuDiscovery")
+  );
+  if (disableMtuDiscovery !== undefined) {
+    attachRawQuery(node as unknown as Record<string, unknown>, {
+      "disable-mtu-discovery": disableMtuDiscovery ? "true" : "false",
+    });
   }
 
   if (alpnRaw) {
@@ -211,6 +283,81 @@ export function parseHysteria2(uri: string): Hysteria2Node {
   if (mldsa65Seed) {
     node["mldsa65-seed"] = mldsa65Seed;
   }
+
+  // 通用拨号参数：tfo（fast-open/tfo）、mptcp、ip-version；hy2 基于 UDP，无 udp 开关
+  const dialerConsumed = applyCommonDialerOptions(node as unknown as Record<string, unknown>, params, {
+    skip: ["udp"],
+  });
+
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(params, [
+      ...dialerConsumed,
+      "password",
+      "auth",
+      "auth_str",
+      "auth-str",
+      "ports",
+      "mport",
+      "sni",
+      "peer",
+      "insecure",
+      "allowInsecure",
+      "allow_insecure",
+      "obfs",
+      "obfs-password",
+      "obfs_password",
+      "obfsPassword",
+      "alpn",
+      "fp",
+      "fingerprint",
+      "pinSHA256",
+      "hop-interval",
+      "hop_interval",
+      "hopInterval",
+      "mldsa65-seed",
+      "mldsa65_seed",
+      "mldsa65Seed",
+      "up",
+      "upmbps",
+      "down",
+      "downmbps",
+      "ca",
+      "ca-str",
+      "ca_str",
+      "caStr",
+      "cwnd",
+      "udp-mtu",
+      "udp_mtu",
+      "udpMtu",
+      "initial-stream-receive-window",
+      "initial_stream_receive_window",
+      "initialStreamReceiveWindow",
+      "max-stream-receive-window",
+      "max_stream_receive_window",
+      "maxStreamReceiveWindow",
+      "initial-connection-receive-window",
+      "initial_connection_receive_window",
+      "initialConnectionReceiveWindow",
+      "max-connection-receive-window",
+      "max_connection_receive_window",
+      "maxConnectionReceiveWindow",
+      "recv-window",
+      "recv_window",
+      "recvWindow",
+      "disable-mtu-discovery",
+      "disable_mtu_discovery",
+      "disableMtuDiscovery",
+      "tfo",
+      "fast-open",
+      "fast_open",
+      "fastOpen",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+    ])
+  );
 
   return node;
 }

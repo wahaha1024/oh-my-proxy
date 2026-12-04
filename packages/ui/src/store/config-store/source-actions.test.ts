@@ -673,3 +673,132 @@ describe("createSourceActions", () => {
   });
 
 });
+
+describe("createSourceActions import diff and rollback (Wave 2 E)", () => {
+  beforeEach(resetSourceActionMocks);
+
+  it("snapshots previous nodes, records the import diff, and rolls back to the snapshot", async () => {
+    mocks.parseSubscription.mockReturnValueOnce(
+      parseResult([
+        node("Keep"),
+        node("Changed", { server: "changed-new.example.com" }),
+        node("Fresh"),
+      ])
+    );
+    const { actions, getState } = createHarness({
+      sources: [source({ id: "s1", type: "nodes", content: "ss://x" })],
+      nodes: [
+        node("Keep", { _originName: "Keep", _sourceIds: ["s1"] }),
+        node("Changed", { server: "changed-old.example.com", _originName: "Changed", _sourceIds: ["s1"] }),
+        node("Gone", { _originName: "Gone", _sourceIds: ["s1"] }),
+        node("Other", { _originName: "Other", _sourceIds: ["s2"] }),
+      ],
+      listenerPorts: { Changed: 12000, Other: 12001 },
+    });
+
+    await actions.parseSingleSource("s1");
+
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual([
+      "Keep",
+      "Changed",
+      "Fresh",
+      "Other",
+    ]);
+    expect(getState().nodes[1]).toMatchObject({ server: "changed-new.example.com" });
+    expect(Object.keys(getState().previousNodesSnapshot)).toEqual(["s1"]);
+    expect(getState().previousNodesSnapshot.s1.nodes.map((entry: { originName: string }) => entry.originName)).toEqual([
+      "Keep",
+      "Changed",
+      "Gone",
+    ]);
+    expect(getState().previousNodesSnapshot.s1.nodes[1].node).toMatchObject({
+      server: "changed-old.example.com",
+    });
+    expect(typeof getState().previousNodesSnapshot.s1.takenAt).toBe("number");
+    expect(getState().lastSourceImportDiffs.s1).toMatchObject({
+      sourceId: "s1",
+      added: 1,
+      removed: 1,
+      modified: 1,
+    });
+    expect(getState().lastSourceImportDiffs.s1.addedNames).toEqual(["Fresh"]);
+    expect(getState().lastSourceImportDiffs.s1.removedNames).toEqual(["Gone"]);
+    expect(getState().lastSourceImportDiffs.s1.modifiedNames).toEqual(["Changed"]);
+
+    const outcome = actions.rollbackSourceToPreviousSnapshot("s1");
+    expect(outcome).toEqual({ restoredCount: 3, hasSnapshot: true });
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual([
+      "Keep",
+      "Changed",
+      "Gone",
+      "Other",
+    ]);
+    expect(getState().nodes[1]).toMatchObject({ server: "changed-old.example.com", _sourceIds: ["s1"] });
+    // 回滚后本次导入的差异摘要已失效并清除，快照本身保留（再次回滚幂等）。
+    expect(getState().lastSourceImportDiffs.s1).toBeUndefined();
+    expect(getState().previousNodesSnapshot.s1).toBeDefined();
+    // 其他源的节点与监听端口不受影响。
+    expect(getState().listenerPorts).toEqual({ Changed: 12000, Other: 12001 });
+
+    const secondOutcome = actions.rollbackSourceToPreviousSnapshot("s1");
+    expect(secondOutcome).toEqual({ restoredCount: 3, hasSnapshot: true });
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual([
+      "Keep",
+      "Changed",
+      "Gone",
+      "Other",
+    ]);
+  });
+
+  it("does nothing when there is no snapshot for the source", () => {
+    const { actions, getState } = createHarness({
+      sources: [source({ id: "s1", type: "nodes", content: "ss://x" })],
+      nodes: [node("Manual")],
+    });
+
+    expect(actions.rollbackSourceToPreviousSnapshot("s1")).toEqual({ restoredCount: 0, hasSnapshot: false });
+    expect(actions.rollbackSourceToPreviousSnapshot("")).toEqual({ restoredCount: 0, hasSnapshot: false });
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual(["Manual"]);
+  });
+
+  it("keeps the previous snapshot and diff when an import fails", async () => {
+    mocks.parseSubscription.mockReturnValueOnce(parseResult([node("One")]));
+    const { actions, getState } = createHarness({
+      sources: [source({ id: "s1", type: "nodes", content: "ss://x" })],
+    });
+
+    await actions.parseSingleSource("s1");
+    const snapshotBefore = getState().previousNodesSnapshot;
+    const diffBefore = getState().lastSourceImportDiffs;
+
+    mocks.parseSubscription.mockReturnValueOnce(parseResult([], ["boom"]));
+    await actions.parseSingleSource("s1");
+
+    expect(getState().previousNodesSnapshot).toEqual(snapshotBefore);
+    expect(getState().lastSourceImportDiffs).toEqual(diffBefore);
+    expect(getState().sources[0]).toMatchObject({ parsed: false });
+  });
+
+  it("snapshots removed nodes when switching to proxy-providers mode", async () => {
+    const { actions, getState } = createHarness({
+      sources: [
+        source({ id: "s1", type: "url", content: "https://example.com/provider.yaml", useProxyProviders: true }),
+      ],
+      nodes: [
+        node("Provider Node", { _sourceIds: ["s1"], _originName: "Provider Node" }),
+        node("Manual"),
+      ],
+    });
+
+    await actions.parseSingleSource("s1");
+
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual(["Manual"]);
+    expect(
+      getState().previousNodesSnapshot.s1.nodes.map((entry: { originName: string }) => entry.originName)
+    ).toEqual(["Provider Node"]);
+    expect(getState().lastSourceImportDiffs.s1).toMatchObject({ added: 0, removed: 1, modified: 0 });
+
+    expect(actions.rollbackSourceToPreviousSnapshot("s1")).toEqual({ restoredCount: 1, hasSnapshot: true });
+    expect(getState().nodes.map((item: ParsedNode) => item.name)).toEqual(["Manual", "Provider Node"]);
+  });
+});

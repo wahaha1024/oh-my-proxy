@@ -46,9 +46,9 @@ describe("parseVLESS", () => {
       network: "grpc",
       "grpc-opts": {
         "grpc-service-name": "svc",
-        _grpcType: "gun",
-        _grpcAuthority: "authority.example.com",
       },
+      _rawQuery: { mode: "gun", authority: "authority.example.com" },
+      _warnings: [expect.stringContaining("grpc mode=gun")],
     });
     expect(xhttp).toMatchObject({
       name: "XHTTP",
@@ -325,7 +325,7 @@ describe("parseVLESS", () => {
       "reality-opts": {
         "public-key": publicKey,
         "short-id": "7250",
-        "_spider-x": "/spider",
+        "spider-x": "/spider",
       },
     });
 
@@ -340,7 +340,7 @@ describe("parseVLESS", () => {
       "reality-opts": {
         "public-key": publicKey,
         "short-id": "0eac5672",
-        "_spider-x": "/spider",
+        "spider-x": "/spider",
         "support-x25519mlkem768": true,
         xudp: true,
       },

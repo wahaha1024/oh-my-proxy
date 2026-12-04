@@ -133,7 +133,7 @@ describe("small UI state helper regressions", () => {
         download: 0,
         total: 200 * 1024,
       })
-    ).toEqual({ traffic: "100 KB/200 KB", expire: null });
+    ).toEqual({ traffic: "100 KB/200 KB", expire: null, total: "200 KB", remaining: "100 KB", usagePercent: 50 });
 
     const enormous = 1024 ** 7;
     const display = getSubscriptionUserInfoDisplay({ upload: enormous, total: enormous * 2 });

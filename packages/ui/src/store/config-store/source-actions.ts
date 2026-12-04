@@ -2,9 +2,16 @@ import type { ParsedNode, ParseResult } from "@subboost/core/types/node";
 import { parseSubscription } from "@subboost/core/parser";
 import { buildNodeContentKey, buildScopedNodeIdentityKey } from "@subboost/core/node-identity";
 import {
+  buildSourceNodesSnapshot,
   detachSourceNodesFromState,
+  diffSourceNodesSnapshot,
   mergeParsedSourceNodes,
+  normalizeLastSourceImportDiffs,
+  normalizePreviousNodesSnapshots,
   prepareSourceParsedNodes,
+  restoreSourceNodesFromSnapshot,
+  type LastSourceImportDiffs,
+  type PreviousNodesSnapshots,
 } from "@subboost/core/subscription/source-node-refresh";
 import {
   hasSubscriptionUserInfo,
@@ -24,7 +31,7 @@ import { stripImportedNodeControlFieldsFromList } from "@subboost/core/subscript
 import { getValidDialerRelayGroupNames } from "@subboost/core/subscription/dialer-relay-group-names";
 import { reconcileNodeNameReferences } from "@subboost/core/subscription/node-name-references";
 import { tryNormalizeSubscriptionUrlInput } from "@subboost/core/subscription/url-input";
-import type { ConfigActions, SubscriptionSource } from "./definitions";
+import type { ConfigActions, SourceImportRollbackOutcome, SubscriptionSource } from "./definitions";
 import {
   fetchUrlContentInBrowser,
   getNodeSourceIds,
@@ -39,8 +46,79 @@ import { SourceImportOperationGuard, type SingleSourceImportOperation } from "./
 
 type SourceActions = Pick<
   ConfigActions,
-  "setSources" | "parseContent" | "parseSingleSource" | "parseMultipleSources"
+  "setSources" | "parseContent" | "parseSingleSource" | "parseMultipleSources" | "rollbackSourceToPreviousSnapshot"
 >;
+
+/**
+ * 导入差异快照在 store 里的存放形状（Wave 2 E）。
+ *
+ * 持久化目标是订阅配置的两个顶层字段（见 core 的
+ * PREVIOUS_NODES_SNAPSHOT_CONFIG_KEY / LAST_SOURCE_IMPORT_DIFFS_CONFIG_KEY）：
+ * 服务端 normalizeSubscriptionConfigForPersistence 会透传顶层未知字段，
+ * 因此无需 Prisma 迁移；但不要把快照挂到单个 source 对象上——
+ * normalizeSavedSourcesForPersistence 会按白名单过滤源字段。
+ *
+ * ConfigState 的正式字段、保存时写入 config、加载时读回，这三处
+ * 分别在 definitions.ts / use-subscription-link.tsx /
+ * use-editing-subscription-loader.ts，需由总负责人接线；
+ * 在此之前这里用宽松读写（不改 ConfigState 类型）先行存放，
+ * 导入/回滚在编辑会话内完整可用。
+ */
+export type SourceImportDiffStoreState = {
+  previousNodesSnapshot?: PreviousNodesSnapshots;
+  lastSourceImportDiffs?: LastSourceImportDiffs;
+};
+
+function readSourceImportDiffState(state: StoreState): SourceImportDiffStoreState {
+  // ConfigState 已有正式字段（definitions.ts），这里只做防御性归一化，不再宽松读写。
+  return {
+    previousNodesSnapshot: normalizePreviousNodesSnapshots(state.previousNodesSnapshot),
+    lastSourceImportDiffs: normalizeLastSourceImportDiffs(state.lastSourceImportDiffs),
+  };
+}
+
+function sourceImportDiffStatePatch(next: SourceImportDiffStoreState): SourceImportDiffStoreState {
+  return {
+    previousNodesSnapshot: next.previousNodesSnapshot ?? {},
+    lastSourceImportDiffs: next.lastSourceImportDiffs ?? {},
+  };
+}
+
+function sourceNodesOf(nodes: ParsedNode[], sourceId: string): ParsedNode[] {
+  return nodes.filter((node) => getNodeSourceIds(node).includes(sourceId));
+}
+
+function snapshotAndDiffForSource(
+  current: SourceImportDiffStoreState,
+  sourceId: string,
+  previousNodes: ParsedNode[],
+  nextNodes: ParsedNode[]
+): SourceImportDiffStoreState {
+  const previousSnapshot = buildSourceNodesSnapshot(sourceId, previousNodes);
+  return {
+    previousNodesSnapshot: { ...current.previousNodesSnapshot, [sourceId]: previousSnapshot },
+    lastSourceImportDiffs: {
+      ...current.lastSourceImportDiffs,
+      [sourceId]: diffSourceNodesSnapshot(previousSnapshot, nextNodes),
+    },
+  };
+}
+
+function dropSourceImportDiffStateForSources(
+  current: SourceImportDiffStoreState,
+  removedIds: Set<string>
+): SourceImportDiffStoreState {
+  if (removedIds.size === 0) return current;
+  const previousNodesSnapshot: PreviousNodesSnapshots = {};
+  for (const [id, snapshot] of Object.entries(current.previousNodesSnapshot ?? {})) {
+    if (!removedIds.has(id)) previousNodesSnapshot[id] = snapshot;
+  }
+  const lastSourceImportDiffs: LastSourceImportDiffs = {};
+  for (const [id, diff] of Object.entries(current.lastSourceImportDiffs ?? {})) {
+    if (!removedIds.has(id)) lastSourceImportDiffs[id] = diff;
+  }
+  return { previousNodesSnapshot, lastSourceImportDiffs };
+}
 
 function pickUrlFetchParseResult(fetched: Awaited<ReturnType<typeof fetchUrlContentInBrowser>>): ParseResult | null {
   return fetched.parseResult ?? null;
@@ -141,6 +219,10 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
           nodes: nextNodes,
           listenerPorts: nextListenerPorts,
           dialerProxyGroups: nextDialerProxyGroups,
+          // 源删掉后，它的上一版快照与导入差异也随之丢弃。
+          ...sourceImportDiffStatePatch(
+            dropSourceImportDiffStateForSources(readSourceImportDiffState(state), removed)
+          ),
         };
       });
     },
@@ -264,6 +346,16 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
               nodes: baseNodes,
               listenerPorts: nextListenerPorts,
               dialerProxyGroups: nextDialerProxyGroups,
+              // proxy-providers 模式不拉取节点，但会移除该源原节点：
+              // 同样先拍快照、再算差异（此时新节点为空，即全部删除），以便回滚。
+              ...sourceImportDiffStatePatch(
+                snapshotAndDiffForSource(
+                  readSourceImportDiffState(state),
+                  sourceId,
+                  sourceNodesOf(state.nodes, sourceId),
+                  []
+                )
+              ),
               sources: state.sources.map((s) =>
                 s.id === sourceId
                   ? {
@@ -357,6 +449,17 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
           return {
             nodes: nextNodes,
             ...reconciledReferences,
+            // 先对导入前该源已有的节点拍快照（只保留上一版），再按合并后的
+            // 该源节点算差异：新增/删除/修改。导入失败时不走这里，
+            // 上一版快照与差异保持不变。
+            ...sourceImportDiffStatePatch(
+              snapshotAndDiffForSource(
+                readSourceImportDiffState(state),
+                sourceId,
+                sourceNodesOf(state.nodes, sourceId),
+                sourceNodesOf(nextNodes, sourceId)
+              )
+            ),
             sources: state.sources.map((s) =>
               s.id === sourceId
                 ? {
@@ -672,12 +775,25 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
         }
         const nextDialerProxyGroups = filterDialerProxyGroupsByAvailableNames(state.dialerProxyGroups, availableNames, state);
 
+        // 逐源拍快照、算差异：只处理本次成功导入的源（失败的源保持原快照与差异不变）。
+        let nextDiffState = readSourceImportDiffState(state);
+        for (const [sourceId, meta] of sourceMeta) {
+          if (!meta.parsed) continue;
+          nextDiffState = snapshotAndDiffForSource(
+            nextDiffState,
+            sourceId,
+            sourceNodesOf(state.nodes, sourceId),
+            sourceNodesOf(normalized, sourceId)
+          );
+        }
+
         return {
           nodes: normalized,
           parseErrors: allErrors,
           isLoading: false,
           listenerPorts: nextListenerPorts,
           dialerProxyGroups: nextDialerProxyGroups,
+          ...sourceImportDiffStatePatch(nextDiffState),
           sources: state.sources.map((s) => {
             const meta = sourceMeta.get(s.id);
             if (!meta) return s;
@@ -704,6 +820,68 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
         };
       });
       importOperations.finishBatch(operation);
+    },
+
+    // 把某个源的节点恢复到上一版快照（Wave 2 E）
+    rollbackSourceToPreviousSnapshot: (sourceId: string) => {
+      const sid = (sourceId || "").trim();
+      if (!sid) return { restoredCount: 0, hasSnapshot: false };
+      const snapshot = readSourceImportDiffState(get()).previousNodesSnapshot?.[sid];
+      if (!snapshot) return { restoredCount: 0, hasSnapshot: false };
+
+      let restoredCount = 0;
+      setAndGenerateConfig((state) => {
+        const current = readSourceImportDiffState(state);
+        const liveSnapshot = current.previousNodesSnapshot?.[sid] ?? snapshot;
+        const restored = restoreSourceNodesFromSnapshot(state.nodes, sid, liveSnapshot);
+        if (!restored) return state;
+
+        restoredCount = restored.restoredCount;
+        const reconciledReferences = reconcileNodeNameReferences(
+          {
+            listenerPorts: state.listenerPorts,
+            dialerProxyGroups: state.dialerProxyGroups,
+            proxyGroupAdvanced: state.proxyGroupAdvanced,
+            customProxyGroups: state.customProxyGroups,
+            enabledGroups: state.enabledProxyGroups,
+            proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+          },
+          { nodes: restored.nodes, renameMap: restored.renameMap }
+        );
+
+        // 恢复后不再属于任何节点的监听端口/中转引用一并清理，避免悬空引用。
+        const availableNames = new Set(restored.nodes.map((node) => node.name));
+        const reconciledListenerPorts = (reconciledReferences as { listenerPorts?: Record<string, number> })
+          .listenerPorts ?? state.listenerPorts;
+        const nextListenerPorts: Record<string, number> = {};
+        for (const [name, port] of Object.entries(reconciledListenerPorts)) {
+          if (!availableNames.has(name)) continue;
+          if (typeof port !== "number" || !Number.isInteger(port)) continue;
+          nextListenerPorts[name] = port;
+        }
+        const reconciledDialerProxyGroups =
+          (reconciledReferences as { dialerProxyGroups?: StoreState["dialerProxyGroups"] })
+            .dialerProxyGroups ?? state.dialerProxyGroups;
+        const nextDialerProxyGroups = filterDialerProxyGroupsByAvailableNames(
+          reconciledDialerProxyGroups, availableNames, state
+        );
+
+        // 回滚后本次导入的差异摘要已失效（节点已回到上一版），只保留快照本身。
+        const nextDiffs = { ...current.lastSourceImportDiffs };
+        delete nextDiffs[sid];
+
+        return {
+          nodes: restored.nodes,
+          ...reconciledReferences,
+          listenerPorts: nextListenerPorts,
+          dialerProxyGroups: nextDialerProxyGroups,
+          ...sourceImportDiffStatePatch({
+            previousNodesSnapshot: current.previousNodesSnapshot ?? {},
+            lastSourceImportDiffs: nextDiffs,
+          }),
+        };
+      });
+      return { restoredCount, hasSnapshot: true };
     },
   };
 }

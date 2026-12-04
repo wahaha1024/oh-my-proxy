@@ -4,7 +4,12 @@ import { buildGenerateOptionsFromConfig, getEffectiveTestOptions } from "@subboo
 import { buildProxyProvidersFromConfig } from "@subboost/core/subscription/proxy-providers";
 import type { SubscriptionResponseInfo } from "@subboost/core/subscription/subscription-response-info";
 import { normalizeSubscriptionResponseInfo } from "@subboost/core/subscription/subscription-response-info";
-import { resolveSubscriptionUserInfo } from "@subboost/core/subscription/subscription-userinfo";
+import {
+  hasSubscriptionUserInfo,
+  normalizeSubscriptionUserInfo,
+  resolveSubscriptionUserInfo,
+  type SubscriptionUserInfo,
+} from "@subboost/core/subscription/subscription-userinfo";
 import { orderNodesBySourceOrder } from "@subboost/core/subscription/node-source-order";
 import type { ParsedNode } from "@subboost/core/types/node";
 import {
@@ -76,6 +81,8 @@ export type SubscriptionSummary = {
   isPrimary: boolean;
   autoUpdateInterval: number | null;
   smartNodeMatchingEnabled: boolean;
+  /** 各源 subscriptionUserInfo.expire 的最早值（秒级 UTC 时间戳），无有效到期时间时为 null。 */
+  expire: number | null;
   cacheExpiresAt: string | null;
   lastAccessedAt: string | null;
   lastUpdatedAt: string | null;
@@ -164,6 +171,31 @@ function assertNodeNameFilterKeepsOutput(
 
 export function generateLocalSubscriptionToken(): string {
   return randomBytes(32).toString("base64url");
+}
+
+// 用户在订阅设置里自选的流量信息来源：config.subscriptionUserInfoSource（源 id）。
+// 选中某个源且该源有可用的 subscriptionUserInfo 时，本次下发的 subscriptionInfo
+// 就用该源的规范化值，不再让顶层存的聚合值覆盖；没选、源不存在或该源没有可用
+// userinfo 时返回 null，调用方走现有聚合逻辑。
+function resolveSelectedSubscriptionUserInfo(
+  config: Record<string, unknown>
+): SubscriptionUserInfo | null {
+  const selectedId =
+    typeof config.subscriptionUserInfoSource === "string"
+      ? config.subscriptionUserInfoSource.trim()
+      : "";
+  if (!selectedId) return null;
+  const sources = Array.isArray(config.sources) ? config.sources : [];
+  const selected = sources.find(
+    (source): source is Record<string, unknown> =>
+      Boolean(source) && typeof source === "object" && !Array.isArray(source) &&
+      (source as Record<string, unknown>).id === selectedId
+  );
+  if (!selected) return null;
+  const normalized = normalizeSubscriptionUserInfo(
+    selected.subscriptionUserInfo as SubscriptionUserInfo | null | undefined
+  );
+  return hasSubscriptionUserInfo(normalized) ? normalized : null;
 }
 
 export function readSubscriptionSecrets(row: SubscriptionRow) {
@@ -323,6 +355,8 @@ export function buildSubscriptionFetchCallbacks() {
           nodes: imported.parsedNodes,
           errors: imported.parseErrors,
           headers: imported.headers,
+          // 成功时也透传 HTTP 状态码，供源健康记录（lastFetch.httpStatus）使用。
+          responseStatus: imported.responseStatus,
         };
       }
       return {
@@ -385,6 +419,20 @@ export async function refreshSubscription(ownerId: string, id: string) {
   });
 
   if (!refreshResult.ok) {
+    // 全源失败时也把本次的源健康记录（lastFetch）写回订阅配置，
+    // 否则失败原因只存在于本次调用的返回值里，下次加载就丢了。
+    // 只写配置，不碰节点与缓存；只针对 all_sources_failed——配额超限与空结果
+    // 时不写（既有契约），健康随下次成功刷新落库。写失败也不影响失败响应的返回。
+    if (refreshResult.reason === "all_sources_failed") {
+      const failureConfig = { ...secrets.config, sources: refreshResult.savedSources };
+      await persistRefreshFailureConfig({
+        subscriptionId: row.id,
+        expectedUpdatedAt: row.updatedAt,
+        config: failureConfig,
+      }).catch((error) => {
+        console.warn("[subscription-service] persist refresh failure health failed", error);
+      });
+    }
     return {
       ok: false as const,
       response: buildManualRefreshFailureResponse({
@@ -423,6 +471,23 @@ export async function refreshSubscription(ownerId: string, id: string) {
   };
 }
 
+/**
+ * 刷新失败时只持久化订阅配置（各源最新 lastFetch 健康记录），不碰节点列表、
+ * 流量信息与缓存过期时间：节点/YAML 缓存保持上一次成功刷新的内容。
+ * 尽力而为：并发修改导致 CAS 失败时返回 false，调用方仍按原失败流程返回。
+ */
+async function persistRefreshFailureConfig(params: {
+  subscriptionId: string;
+  expectedUpdatedAt: Date;
+  config: Record<string, unknown>;
+}): Promise<boolean> {
+  const updated = await prisma.subscription.updateMany({
+    where: { id: params.subscriptionId, updatedAt: params.expectedUpdatedAt },
+    data: { encryptedConfig: encryptJson(params.config), updatedAt: new Date() },
+  });
+  return updated.count === 1;
+}
+
 export async function generateSubscriptionYaml(token: string, recordAccess = true): Promise<GeneratedSubscriptionYaml | null> {
   const row = await prisma.subscription.findUnique({ where: { token }, include: { autoUpdateState: true } });
   if (!row) return null;
@@ -446,10 +511,14 @@ export async function generateSubscriptionYaml(token: string, recordAccess = tru
     normalizeSubscriptionResponseInfo(secrets.subscriptionInfo) ?? {},
     secrets.nodes
   );
+  const selectedUserInfo = resolveSelectedSubscriptionUserInfo(secrets.config);
   return {
     yaml,
     name: row.name,
-    subscriptionInfo: { ...resolvedUserInfo, ...(secrets.subscriptionInfo as Record<string, unknown>) },
+    subscriptionInfo: selectedUserInfo ?? {
+      ...resolvedUserInfo,
+      ...(secrets.subscriptionInfo as Record<string, unknown>),
+    },
     cacheExpirySeconds: CACHE_TTL_SECONDS,
     autoUpdateIntervalSeconds: row.autoUpdateInterval,
     isAdmin: true,

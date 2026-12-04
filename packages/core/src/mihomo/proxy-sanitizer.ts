@@ -21,6 +21,8 @@ const BOOLEAN_PROXY_FIELDS = new Set([
   "authenticated-length",
   "global-padding",
   "udp-over-tcp",
+  "fast-open",
+  "disable-mtu-discovery",
 ]);
 const CLIENT_FINGERPRINT_PROXY_TYPES = new Set(["vmess", "vless", "trojan", "anytls"]);
 const CLIENT_FINGERPRINT_ALIASES = new Set(["chrome", "firefox", "safari", "ios", "android", "edge", "random", "none"]);
@@ -272,6 +274,17 @@ function sanitizeRealityOpts(value: unknown): unknown {
   if (!isPlainObject(value)) return undefined;
 
   const out: Record<string, unknown> = { ...value };
+  // 旧版生成器写的 _spider-x 不是 Mihomo 字段：有 spider-x 就丢弃，没有就改名保留
+  if (hasOwn(out, "_spider-x")) {
+    if (!normalizeString(out["spider-x"])) {
+      const spiderX = normalizeString(out["_spider-x"]);
+      if (spiderX) out["spider-x"] = spiderX;
+    }
+    delete out["_spider-x"];
+  }
+  for (const key of Object.keys(out)) {
+    if (key.startsWith("_")) delete out[key];
+  }
   const publicKey = normalizeMihomoRealityPublicKey(out["public-key"]);
   if (!publicKey) return undefined;
   out["public-key"] = publicKey;
@@ -280,6 +293,38 @@ function sanitizeRealityOpts(value: unknown): unknown {
   if (shortId) out["short-id"] = shortId;
   else delete out["short-id"];
 
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * 清洗 grpc-opts：旧版解析器写的 _grpcType/_grpcAuthority 不是 Mihomo 字段。
+ * _grpcAuthority 能顶上缺失的 grpc-service-name；_grpcType 无对应字段，进 _rawQuery 保真。
+ */
+function sanitizeGrpcOpts(value: unknown, node: Record<string, unknown>): unknown {
+  if (!isPlainObject(value)) return undefined;
+  const out: Record<string, unknown> = { ...value };
+  const rawQuery = (isPlainObject(node._rawQuery) ? { ...(node._rawQuery as Record<string, unknown>) } : {}) as Record<
+    string,
+    string
+  >;
+  if (hasOwn(out, "_grpcAuthority")) {
+    const authority = normalizeString(out._grpcAuthority);
+    if (authority && !normalizeString(out["grpc-service-name"])) {
+      out["grpc-service-name"] = authority;
+    } else if (authority) {
+      rawQuery.authority = authority;
+    }
+    delete out._grpcAuthority;
+  }
+  if (hasOwn(out, "_grpcType")) {
+    const mode = normalizeString(out._grpcType);
+    if (mode) rawQuery.mode = mode;
+    delete out._grpcType;
+  }
+  for (const key of Object.keys(out)) {
+    if (key.startsWith("_")) delete out[key];
+  }
+  if (Object.keys(rawQuery).length > 0) node._rawQuery = rawQuery;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -319,6 +364,16 @@ function sanitizeDownloadRealityOpts(
   if (!isPlainObject(value)) return { invalid: true };
 
   const out: Record<string, unknown> = { ...value };
+  if (hasOwn(out, "_spider-x")) {
+    if (!normalizeString(out["spider-x"])) {
+      const spiderX = normalizeString(out["_spider-x"]);
+      if (spiderX) out["spider-x"] = spiderX;
+    }
+    delete out["_spider-x"];
+  }
+  for (const key of Object.keys(out)) {
+    if (key.startsWith("_")) delete out[key];
+  }
   const rawPublicKey = normalizeString(out["public-key"]);
   if (!rawPublicKey) {
     if (out["public-key"] === "" && mainHasReality) {
@@ -467,18 +522,60 @@ export function sanitizeMihomoProxyNode(node: ParsedNode | Record<string, unknow
   }
 
   const type = typeof copy.type === "string" ? copy.type : "";
+  // hysteria/hysteria2 的 fingerprint 本身就是 Mihomo 正式字段（uTLS 指纹），
+  // 别名合法时原样保留；其它协议才按 client-fingerprint/证书指纹归一化。
+  const FINGERPRINT_NATIVE_TYPES = new Set(["hysteria", "hysteria2"]);
   if (Object.prototype.hasOwnProperty.call(copy, "fingerprint")) {
     const clientFingerprint = normalizeClientFingerprintAlias(copy.fingerprint);
     if (clientFingerprint) {
-      if (CLIENT_FINGERPRINT_PROXY_TYPES.has(type) && !copy["client-fingerprint"]) {
-        copy["client-fingerprint"] = clientFingerprint;
+      if (FINGERPRINT_NATIVE_TYPES.has(type)) {
+        copy.fingerprint = clientFingerprint;
+      } else {
+        if (CLIENT_FINGERPRINT_PROXY_TYPES.has(type) && !copy["client-fingerprint"]) {
+          copy["client-fingerprint"] = clientFingerprint;
+        }
+        delete copy.fingerprint;
       }
-      delete copy.fingerprint;
     } else {
       const certificateFingerprint = normalizeCertificateFingerprint(copy.fingerprint);
       if (certificateFingerprint) copy.fingerprint = certificateFingerprint;
       else delete copy.fingerprint;
     }
+  }
+
+  // hysteria 旧版解析器写的顶层 _obfs 不是 Mihomo 字段：没有 obfs 时顶上，有就丢弃
+  if (type === "hysteria" && Object.prototype.hasOwnProperty.call(copy, "_obfs")) {
+    if (!normalizeString(copy.obfs)) {
+      const legacyObfs = normalizeString(copy._obfs);
+      if (legacyObfs) copy.obfs = legacyObfs;
+    }
+    delete copy._obfs;
+  }
+
+  // hysteria2 的 obfs 只认 salamander：其它值不写进 YAML（Mihomo 会建错节点），进 _rawQuery
+  if (type === "hysteria2" && Object.prototype.hasOwnProperty.call(copy, "obfs")) {
+    const obfs = normalizeString(copy.obfs);
+    if (obfs && obfs !== "salamander") {
+      const rawQuery = (isPlainObject(copy._rawQuery) ? { ...(copy._rawQuery as Record<string, unknown>) } : {}) as Record<
+        string,
+        string
+      >;
+      rawQuery.obfs = obfs;
+      copy._rawQuery = rawQuery;
+      delete copy.obfs;
+    } else if (!obfs) {
+      delete copy.obfs;
+    }
+  }
+
+  // grpc-opts 里的 _grpcType/_grpcAuthority 不是 Mihomo 字段，清洗掉（见 sanitizeGrpcOpts）
+  if (
+    (type === "vmess" || type === "vless" || type === "trojan") &&
+    Object.prototype.hasOwnProperty.call(copy, "grpc-opts")
+  ) {
+    const grpcOpts = sanitizeGrpcOpts(copy["grpc-opts"], copy);
+    if (grpcOpts === undefined) delete copy["grpc-opts"];
+    else copy["grpc-opts"] = grpcOpts;
   }
 
   if (type === "vless") {

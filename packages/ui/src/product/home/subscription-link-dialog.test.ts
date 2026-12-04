@@ -15,6 +15,8 @@ vi.mock("lucide-react", () => ({
   Copy: () => React.createElement("span", null, "copy-icon"),
   Link: () => React.createElement("span", null, "link-icon"),
   Loader2: () => React.createElement("span", null, "loading-icon"),
+  ChevronDown: () => React.createElement("span", null, "chevron-down-icon"),
+  ChevronUp: () => React.createElement("span", null, "chevron-up-icon"),
 }));
 
 vi.mock("@subboost/ui/components/subscription/smart-node-matching-help", () => ({
@@ -183,6 +185,21 @@ describe("SubscriptionLinkDialog", () => {
 
     expect(baseProps.handleCopyUrl).toHaveBeenCalled();
     expect(baseProps.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("renders the userinfo source selector with source options", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SubscriptionLinkDialog, {
+        ...baseProps,
+        subscriptionUserInfoSource: "source-a",
+        setSubscriptionUserInfoSource: vi.fn(),
+        subscriptionUserInfoSourceOptions: [
+          { id: "source-a", label: "小明 · 已用 557GB / 1TB · 到期 2026-12-28" },
+        ],
+      })
+    );
+
+    expect(html).toContain("订阅链接流量信息");
   });
 
   it("disables link creation while name is empty or a request is running", () => {

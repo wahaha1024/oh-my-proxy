@@ -298,6 +298,41 @@ describe("prepareRefreshCacheResult", () => {
     }
   );
 
+  it("carries refreshed saved sources on failure so source health can still be persisted", () => {
+    const savedSources = [
+      {
+        id: "broken",
+        type: "url" as const,
+        content: "https://broken.example.com/sub",
+        lastFetch: {
+          status: "failed" as const,
+          lastFetchedAt: 1795737600000,
+          httpStatus: 404,
+          durationMs: 300,
+          nodeCount: 0,
+          nodeCountChange: 0,
+          error: "订阅链接不存在（HTTP 404）",
+          errorCategory: "network" as const,
+          suggestion: "检查订阅链接是否正确",
+        },
+      },
+    ];
+    const result = prepareRefreshCacheResult({
+      config: {},
+      snapshot: snapshot({
+        refreshableSourceCount: 1,
+        refreshedSourceCount: 0,
+        savedSources,
+      }),
+      maxNodesPerSubscription: 10,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("all_sources_failed");
+    expect(result.savedSources).toEqual(savedSources);
+  });
+
   it("rejects invalid persisted filters before publishing refresh output", () => {
     expect(() =>
       prepareRefreshCacheResult({

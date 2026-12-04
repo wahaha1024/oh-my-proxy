@@ -13,6 +13,12 @@ import { normalizeRealityShortId } from "@subboost/core/mihomo/reality";
 import { splitWsPathEarlyData } from "../ws-early-data";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
 import { parseJsonObject, parseJsonStringMap } from "../json-utils";
+import {
+  addNodeWarning,
+  applyCommonDialerOptions,
+  attachRawQuery,
+  collectRawQuery,
+} from "./raw-query";
 
 function parseBoolish(value: string | null | undefined): boolean | undefined {
   if (!value) return undefined;
@@ -275,11 +281,10 @@ export function parseVLESS(uri: string): VLESSNode {
   const flow = (() => {
     const direct = params.get("flow") || "";
     if (direct.trim()) return direct.trim();
-    if (normalized.isShadowrocket) {
-      const xtls = params.get("xtls") || "";
-      if (xtls === "1") return "xtls-rprx-direct";
-      if (xtls === "2") return "xtls-rprx-vision";
-    }
+    // xtls=1/2 不只 Shadowrocket 链接会带，普通 URI 同样按 flow 映射
+    const xtls = params.get("xtls") || "";
+    if (xtls === "1") return "xtls-rprx-direct";
+    if (xtls === "2") return "xtls-rprx-vision";
     return undefined;
   })();
   const sni = params.get("sni") || params.get("peer") || "";
@@ -355,7 +360,7 @@ export function parseVLESS(uri: string): VLESSNode {
     const realityOpts: Record<string, unknown> = {
       ...(pbk ? { "public-key": pbk } : {}),
       ...(normalizedShortId ? { "short-id": normalizedShortId } : {}),
-      ...(spiderX ? { "_spider-x": spiderX } : {}),
+      ...(spiderX ? { "spider-x": spiderX } : {}),
       ...(supportX25519Mlkem768 === true ? { "support-x25519mlkem768": true } : {}),
       ...(xudp === true ? { xudp: true } : {}),
     };
@@ -371,7 +376,12 @@ export function parseVLESS(uri: string): VLESSNode {
     case "ws": {
       node.network = "ws";
       const { path: wsPath, earlyData } = splitWsPathEarlyData(path || "/");
-      const directHost = splitList(host)?.[0];
+      const wsHosts = splitList(host);
+      const directHost = wsHosts?.[0];
+      // ws-opts 的 Host 只能写一个；多 host 时保留第一个，其余进 _rawQuery 保真
+      if (wsHosts && wsHosts.length > 1) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { host: host.trim() });
+      }
       const srHeaders = normalized.isShadowrocket && params.get("obfsParam") ? parseShadowrocketHeaderValue(params.get("obfsParam") || "") : undefined;
       const wsHeaders = srHeaders || (directHost ? { Host: directHost } : undefined);
       node["ws-opts"] = {
@@ -389,11 +399,21 @@ export function parseVLESS(uri: string): VLESSNode {
     }
     case "grpc":
       node.network = "grpc";
+      // grpc-service-name 来源优先级：serviceName > authority > path 派生。
+      // mode 在 Mihomo 里没有对应字段，不硬编字段名，进 _rawQuery 保真并警告。
       node["grpc-opts"] = {
-        "grpc-service-name": serviceName || path.replace(/^\//, ""),
-        ...(grpcMode ? { _grpcType: grpcMode } : {}),
-        ...(grpcAuthority ? { _grpcAuthority: grpcAuthority } : {}),
-      } as VLESSNode["grpc-opts"] & Record<string, unknown>;
+        "grpc-service-name": serviceName || grpcAuthority || path.replace(/^\//, ""),
+      };
+      if (grpcMode) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { mode: grpcMode });
+        addNodeWarning(
+          node as unknown as Record<string, unknown>,
+          `grpc mode=${grpcMode} 无法表示为 Mihomo 字段，已保留在 _rawQuery（不影响连接）`
+        );
+      }
+      if (grpcAuthority && serviceName) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { authority: grpcAuthority });
+      }
       break;
     case "http": {
       node.network = "http";
@@ -426,6 +446,131 @@ export function parseVLESS(uri: string): VLESSNode {
       node.network = "tcp";
       break;
   }
+
+  // headerType 只识别 http（tcp 下转为 http 伪装），其它值不丢弃，进 _rawQuery
+  if (headerType && headerType !== "http" && headerType !== "none") {
+    attachRawQuery(node as unknown as Record<string, unknown>, { headerType });
+  }
+
+  // 通用拨号参数：udp（默认 true）、tfo、mptcp、ip-version
+  const dialerConsumed = applyCommonDialerOptions(node as unknown as Record<string, unknown>, params);
+
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(params, [
+      ...dialerConsumed,
+      "type",
+      "h2",
+      "headerType",
+      "header_type",
+      "header-type",
+      "security",
+      "flow",
+      "xtls",
+      "sni",
+      "peer",
+      "alpn",
+      "fp",
+      "fingerprint",
+      "client-fingerprint",
+      "clientFingerprint",
+      "encryption",
+      "flow-encryption",
+      "packet-encoding",
+      "packet_encoding",
+      "packetEncoding",
+      "pbk",
+      "public-key",
+      "public_key",
+      "publicKey",
+      "sid",
+      "short-id",
+      "short_id",
+      "shortId",
+      "spx",
+      "ech",
+      "path",
+      "host",
+      "obfsParam",
+      "obfs-host",
+      "serviceName",
+      "service_name",
+      "service-name",
+      "mode",
+      "authority",
+      "method",
+      "tls-verification",
+      "allowInsecure",
+      "allow_insecure",
+      "allow-insecure",
+      "insecure",
+      "remarks",
+      "remark",
+      "pcs",
+      "pqv",
+      "support-x25519mlkem768",
+      "xudp",
+      "obfs",
+      "tls",
+      "udp",
+      "udp-relay",
+      "udp_relay",
+      "tfo",
+      "fast-open",
+      "fast_open",
+      "fastOpen",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+      "xhttp-path",
+      "xhttp_path",
+      "xhttpPath",
+      "xhttp-host",
+      "xhttp_host",
+      "xhttpHost",
+      "xhttp-mode",
+      "xhttp_mode",
+      "xhttpMode",
+      "xhttp-headers",
+      "xhttp_headers",
+      "xhttpHeaders",
+      "headers",
+      "no-grpc-header",
+      "no_grpc_header",
+      "noGrpcHeader",
+      "x-padding-bytes",
+      "x_padding_bytes",
+      "xPaddingBytes",
+      "sc-max-each-post-bytes",
+      "sc_max_each_post_bytes",
+      "scMaxEachPostBytes",
+      "max-concurrency",
+      "max_concurrency",
+      "maxConcurrency",
+      "max-connections",
+      "max_connections",
+      "maxConnections",
+      "c-max-reuse-times",
+      "c_max_reuse_times",
+      "cMaxReuseTimes",
+      "h-max-request-times",
+      "h_max_request_times",
+      "hMaxRequestTimes",
+      "h-max-reusable-secs",
+      "h_max_reusable_secs",
+      "hMaxReusableSecs",
+      "download-path",
+      "download_path",
+      "downloadPath",
+      "download-host",
+      "download_host",
+      "downloadHost",
+      "download-headers",
+      "download_headers",
+      "downloadHeaders",
+    ])
+  );
 
   return node;
 }

@@ -3,6 +3,7 @@ import { looksLikeConfigLine, parseConfigLine } from "./config-line-parser";
 import { parsePlatformConfigContent, looksLikePlatformConfigContent } from "./platform/parse-platform-config";
 import { parsePlatformProxyLine } from "./platform/parse-platform-proxy-line";
 import { parseNodeLink } from "./parse-node-link";
+import { collectParseWarnings } from "./protocols/raw-query";
 import type { ParseResult } from "@subboost/core/types/node";
 
 interface SubscriptionContentParser {
@@ -12,12 +13,22 @@ interface SubscriptionContentParser {
 }
 
 function buildParseResult(nodes: ParseResult["nodes"], errors: string[]): ParseResult {
+  const warnings = collectParseWarnings(nodes as unknown as ReadonlyArray<Record<string, unknown>>);
   return {
     nodes,
     errors,
+    warnings,
     totalParsed: nodes.length,
     totalFailed: errors.length,
+    totalWarnings: warnings.length,
   };
+}
+
+/** 确保直接返回的解析器结果也带 warnings（clash-yaml / platform-config 不走 buildParseResult）。 */
+function withWarnings(result: ParseResult): ParseResult {
+  if (Array.isArray(result.warnings)) return result;
+  const warnings = collectParseWarnings(result.nodes as unknown as ReadonlyArray<Record<string, unknown>>);
+  return { ...result, warnings, totalWarnings: warnings.length };
 }
 
 export function formatParseSegmentError(segment: string, error: unknown): string {
@@ -184,7 +195,7 @@ export function parseSubscriptionContentByRegistry(content: string): ParseResult
       if (parser.name === "link-lines") {
         return buildParseResult(result.nodes, [...accumulatedErrors, ...result.errors]);
       }
-      if (result.nodes.length > 0) return result;
+      if (result.nodes.length > 0) return withWarnings(result);
       accumulatedErrors.push(...result.errors);
     } catch (error) {
       if (parser.name === "clash-yaml") {

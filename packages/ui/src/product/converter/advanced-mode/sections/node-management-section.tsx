@@ -19,6 +19,7 @@ import { SectionHeader } from "../section-header";
 import { NodeManagementAutoProcessingDialog } from "./node-management/auto-processing-dialog";
 import { NodeManagementBulkEditDialog } from "./node-management/bulk-edit-dialog";
 import { NodeManagementNodeList } from "./node-management/node-list";
+import { SourceFilterEditor } from "@subboost/ui/product/subscription/source-filter-editor";
 
 const NODE_SOURCE_IDS_KEY = "_sourceIds";
 const ORIGIN_NAME_KEY = "_originName";
@@ -64,6 +65,7 @@ export function NodeManagementSection({
     sources,
     nodes,
     nodeNameFilter,
+    sourceFilters,
     deletedNodeNames,
     deletedNodes,
     removeNode,
@@ -76,12 +78,18 @@ export function NodeManagementSection({
     setListenerPort,
     bulkSetListenerPorts,
     setNodeNameFilter,
+    setSourceFilters,
   } = useConfigStore();
 
   const normalizedNodeNameFilter = nodeNameFilter ?? DEFAULT_NODE_NAME_FILTER_CONFIG;
+  // 全局过滤 + per-source 过滤规则一起算：节点列表与最终生成一致，被过滤的节点不显示。
   const nodeNameFilterResult = React.useMemo(
-    () => resolveNodeNameFilter(nodes, normalizedNodeNameFilter),
-    [nodes, normalizedNodeNameFilter]
+    () =>
+      resolveNodeNameFilter(nodes, normalizedNodeNameFilter, {
+        sourceFilters,
+        sources,
+      }),
+    [nodes, normalizedNodeNameFilter, sourceFilters, sources]
   );
   const effectiveNodes = nodeNameFilterResult.effectiveNodes;
   const hasProxyProviders = React.useMemo(
@@ -130,6 +138,11 @@ export function NodeManagementSection({
   const [listenerPortErrors, setListenerPortErrors] = React.useState<Record<string, string>>({});
   const [orderDrafts, setOrderDrafts] = React.useState<Record<string, string>>({});
   const [autoProcessingOpen, setAutoProcessingOpen] = React.useState(false);
+  const [filterRulesOpen, setFilterRulesOpen] = React.useState(false);
+  const enabledSourceFilterCount = React.useMemo(
+    () => (Array.isArray(sourceFilters) ? sourceFilters.filter((rule) => rule?.enabled).length : 0),
+    [sourceFilters]
+  );
 
   const hasConfiguredListenerPorts = React.useMemo(
     () => Object.values(listenerPorts).some((port) => Number.isInteger(port) && port >= 1 && port <= 65535),
@@ -547,8 +560,38 @@ export function NodeManagementSection({
                   </Badge>
                 ) : null}
               </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setFilterRulesOpen((open) => !open)}
+                className="h-7 shrink-0 gap-1.5 px-2 text-xs"
+                aria-expanded={filterRulesOpen}
+              >
+                过滤规则
+                {enabledSourceFilterCount > 0 ? (
+                  <Badge
+                    variant="outline"
+                    className="h-4 min-w-4 border-indigo-400/40 bg-indigo-400/10 px-1 text-[10px] leading-none text-indigo-200"
+                  >
+                    {enabledSourceFilterCount}
+                  </Badge>
+                ) : null}
+              </Button>
             </div>
           </div>
+
+          {/* 持久化节点过滤规则（Wave 2 F）：按源 / 标签 / 协议 / 正则排除节点，刷新与生成时自动应用。 */}
+          {filterRulesOpen ? (
+            <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+              <SourceFilterEditor
+                rules={sourceFilters}
+                sources={sources}
+                nodes={nodes}
+                nodeNameFilter={normalizedNodeNameFilter}
+                onChange={setSourceFilters}
+              />
+            </div>
+          ) : null}
 
           <NodeManagementBulkEditDialog
             open={nameRulesOpen}

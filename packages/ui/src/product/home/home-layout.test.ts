@@ -138,6 +138,9 @@ function createSubscription(overrides: Record<string, unknown> = {}) {
     },
     smartNodeMatchingEnabled: true,
     setSmartNodeMatchingEnabled: vi.fn(),
+    subscriptionUserInfoSource: null,
+    setSubscriptionUserInfoSource: vi.fn(),
+    subscriptionUserInfoSourceOptions: [],
     isCreatingSubscription: false,
     copied: false,
     saveRequirementDialog: false,
@@ -218,6 +221,8 @@ describe("HomeLayout", () => {
         requireIntegerHours: true,
       },
       smartNodeMatchingEnabled: true,
+      subscriptionUserInfoSource: null,
+      subscriptionUserInfoSourceOptions: [],
     });
   });
 

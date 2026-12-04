@@ -175,6 +175,35 @@ export function serializeSubscriptionAutoUpdateState(
   };
 }
 
+function normalizeSourceExpireTimestampSeconds(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  const integer = Math.floor(value);
+  // 与 packages/core/src/subscription/subscription-userinfo.ts 的校验口径一致：
+  // 秒级须在 2000-01-01 之后、9999-12-31 之前；毫秒级先折算成秒。
+  if (integer > 946684800 && integer <= 253402300799) return integer;
+  if (integer > 946684800 * 1000 && integer <= 253402300799 * 1000) {
+    return Math.floor(integer / 1000);
+  }
+  return undefined;
+}
+
+/**
+ * 取各源 subscriptionUserInfo.expire 的最早值（秒级时间戳）。
+ * 无有效到期时间时返回 null。仅供列表摘要序列化使用，不触碰存储逻辑。
+ */
+export function resolveEarliestSourceExpire(sources: unknown): number | null {
+  if (!Array.isArray(sources)) return null;
+  let earliest: number | undefined;
+  for (const source of sources) {
+    if (!isRecord(source)) continue;
+    const userInfo = source.subscriptionUserInfo;
+    if (!isRecord(userInfo)) continue;
+    const expire = normalizeSourceExpireTimestampSeconds(userInfo.expire);
+    if (expire !== undefined && (earliest === undefined || expire < earliest)) earliest = expire;
+  }
+  return earliest ?? null;
+}
+
 export function serializeSubscriptionSummaryData(
   subscription: SubscriptionSummaryDataSource,
   secrets: Pick<SubscriptionSecretsData, "config" | "nodes">,
@@ -192,6 +221,10 @@ export function serializeSubscriptionSummaryData(
     isPrimary: subscription.isPrimary,
     autoUpdateInterval: subscription.autoUpdateInterval ?? null,
     smartNodeMatchingEnabled: resolveSmartNodeMatchingEnabled(secrets.config),
+    // 列表摘要的到期时间：取各源 subscriptionUserInfo.expire 的最早值（秒级时间戳），
+    // 与 mergeSubscriptionUserInfo 的“expire 取最早”口径一致。只补序列化输出，不改存储。
+    // 无有效到期时间时为 null；详情接口本就带 config / subscriptionInfo，不受此影响。
+    expire: resolveEarliestSourceExpire(sources),
     ...("cacheExpiresAt" in subscription ? { cacheExpiresAt: maybeIso(subscription.cacheExpiresAt, dateMode) } : {}),
     ...("lastAccessedAt" in subscription ? { lastAccessedAt: maybeIso(subscription.lastAccessedAt, dateMode) } : {}),
     ...("lastUpdatedAt" in subscription ? { lastUpdatedAt: maybeIso(subscription.lastUpdatedAt, dateMode) } : {}),

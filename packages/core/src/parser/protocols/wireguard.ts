@@ -1,5 +1,6 @@
 import type { ParsedNode } from "@subboost/core/types/node";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import { attachRawQuery } from "./raw-query";
 
 function parseBoolish(value: string | null): boolean | undefined {
   if (!value) return undefined;
@@ -103,6 +104,10 @@ export function parseWireGuard(uri: string): ParsedNode {
       continue;
     }
     if (key === "flag") {
+      // Mihomo wireguard 没有 flag 字段：以前显式丢弃，现在进 _rawQuery 保真。
+      // 注：多 address 只保留最后一个 ip/ipv6 不是丢失——Mihomo wireguard
+      // 只有单个 ip + 单个 ipv6 字段，assignWireGuardAddress 的行为与之对应。
+      attachRawQuery(node, { flag: value });
       continue;
     }
     if (!(key in node)) {

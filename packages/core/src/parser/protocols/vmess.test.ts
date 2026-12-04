@@ -156,9 +156,9 @@ describe("parseVMess", () => {
       network: "grpc",
       "grpc-opts": {
         "grpc-service-name": "svc",
-        _grpcType: "gun",
-        _grpcAuthority: "grpc.example.com",
       },
+      _rawQuery: { mode: "gun", authority: "grpc.example.com" },
+      _warnings: [expect.stringContaining("grpc mode=gun")],
     });
   });
 
@@ -406,8 +406,13 @@ describe("parseVMess", () => {
       },
     });
     expect(dingtalkWs).not.toHaveProperty("skip-cert-verify");
-    expect(() => parseVMess(`vmess://quic:${UUID}-0@quic-no-type.example.com:443/?security=aes-128-gcm#Quic`))
-      .toThrow("不支持的 VMess 传输层");
+    // quic 不再整条丢掉：保留节点按 tcp 处理，并给出明确警告
+    expect(parseVMess(`vmess://quic:${UUID}-0@quic-no-type.example.com:443/?security=aes-128-gcm#Quic`)).toMatchObject({
+      name: "Quic",
+      network: "tcp",
+      _rawQuery: { net: "quic" },
+      _warnings: [expect.stringContaining("net=quic")],
+    });
   });
 
   it("covers malformed VMess style probes without accepting invalid authorities", () => {
@@ -502,11 +507,20 @@ describe("parseVMess", () => {
     expect(() => parseVMess(`vmess://${toVmessPayload({ ps: "BadPort", add: "bad.example.com", port: 70000, id: UUID })}`)).toThrow(
       "无效的端口号"
     );
-    expect(() => parseVMess(`vmess://${UUID}@bad.example.com:443?type=kcp#Bad`)).toThrow("不支持的 VMess 传输层");
+    // kcp 不再整条丢掉：保留节点按 tcp 处理，并给出明确警告
+    expect(parseVMess(`vmess://${UUID}@bad.example.com:443?type=kcp#Bad`)).toMatchObject({
+      name: "Bad",
+      network: "tcp",
+      _rawQuery: { net: "kcp" },
+      _warnings: [expect.stringContaining("net=kcp")],
+    });
     expect(() => parseVMess(`vmess://${UUID}@bad.example.com:80?ech=config#Bad`)).toThrow("VMess 启用 ECH 需要 TLS");
     expect(() => parseVMess("vmess1://broken")).toThrow("无效的 Kitsunebi VMess 链接");
-    expect(() => parseVMess(`vmess://quic:${UUID}-0@quic.example.com:443/?security=aes-128-gcm&type=video#Quic`)).toThrow(
-      "不支持的 VMess 传输层"
-    );
+    expect(parseVMess(`vmess://quic:${UUID}-0@quic.example.com:443/?security=aes-128-gcm&type=video#Quic`)).toMatchObject({
+      name: "Quic",
+      network: "tcp",
+      _rawQuery: { net: "quic" },
+      _warnings: [expect.stringContaining("net=quic")],
+    });
   });
 });

@@ -90,7 +90,11 @@ export function computeGeneratedYamlResult(state: ConfigState): GeneratedYamlRes
   const proxyProviders = buildProxyProvidersFromSources(state);
 
   try {
-    const { effectiveNodes } = resolveNodeNameFilter(state.nodes, state.nodeNameFilter);
+    // per-source 过滤规则（sourceFilters）与全局过滤一起算，预览与生成一致。
+    const { effectiveNodes } = resolveNodeNameFilter(state.nodes, state.nodeNameFilter, {
+      sourceFilters: state.sourceFilters,
+      sources: state.sources,
+    });
     const hasPreviewContent = effectiveNodes.length > 0 || Boolean(proxyProviders);
     const yaml = generateClashYaml(
       buildGenerateClashYamlOptions(state, proxyProviders, effectiveNodes)

@@ -18,6 +18,9 @@ describe("getSubscriptionUserInfoDisplay", () => {
     ).toEqual({
       traffic: "2.00 GB/10.0 GB",
       expire: "2026-02-19",
+      total: "10.0 GB",
+      remaining: "8.00 GB",
+      usagePercent: 20,
     });
   });
 
@@ -25,6 +28,9 @@ describe("getSubscriptionUserInfoDisplay", () => {
     expect(getSubscriptionUserInfoDisplay({ upload: 500, download: 524 })).toEqual({
       traffic: "1.00 KB",
       expire: null,
+      total: null,
+      remaining: null,
+      usagePercent: null,
     });
   });
 
@@ -38,14 +44,36 @@ describe("getSubscriptionUserInfoDisplay", () => {
     ).toEqual({
       traffic: "2.00 GB/10.0 GB",
       expire: "2026-02-19",
+      total: "10.0 GB",
+      remaining: "8.00 GB",
+      usagePercent: 20,
     });
   });
 
   it("returns empty labels when no meaningful info is available", () => {
-    expect(getSubscriptionUserInfoDisplay()).toEqual({ traffic: null, expire: null });
+    expect(getSubscriptionUserInfoDisplay()).toEqual({
+      traffic: null,
+      expire: null,
+      total: null,
+      remaining: null,
+      usagePercent: null,
+    });
     expect(getSubscriptionUserInfoDisplay({ upload: Number.NaN, download: -1, expire: 1 })).toEqual({
       traffic: null,
       expire: null,
+      total: null,
+      remaining: null,
+      usagePercent: null,
+    });
+  });
+
+  it("reports null breakdown fields for invalid snapshots", () => {
+    expect(getSubscriptionUserInfoDisplay({ upload: 2048, total: 1024 })).toEqual({
+      traffic: null,
+      expire: null,
+      total: null,
+      remaining: null,
+      usagePercent: null,
     });
   });
 });

@@ -12,8 +12,8 @@ const PROXY_FIELD_ORDER_PROTOCOL: Partial<Record<KnownNodeType, string[]>> = {
   vless: ["uuid", "encryption", "packet-encoding"],
   trojan: ["password"],
   anytls: ["password"],
-  hysteria: ["protocol", "auth-str", "obfs", "ports", "up", "down"],
-  hysteria2: ["password", "obfs", "obfs-password", "up", "down", "ports", "hop-interval", "fingerprint", "alpn"],
+  hysteria: ["protocol", "auth-str", "obfs", "ports", "up", "down", "fingerprint", "ca", "ca-str", "recv-window", "recv-window-conn", "disable-mtu-discovery", "fast-open", "hop-interval", "tfo"],
+  hysteria2: ["password", "obfs", "obfs-password", "up", "down", "ports", "hop-interval", "fingerprint", "alpn", "ca", "ca-str", "cwnd", "udp-mtu", "tfo"],
   socks5: ["username", "password"],
   socks4: ["username", "password"],
   http: ["username", "password", "headers"],
@@ -28,6 +28,9 @@ const PROXY_FIELD_ORDER_PROTOCOL: Partial<Record<KnownNodeType, string[]>> = {
     "heartbeat-interval",
     "max-open-streams",
     "max-idle-time",
+    "max-udp-relay-packet-size",
+    "ip",
+    "ipv6",
     "tfo",
   ],
   wireguard: [
@@ -63,7 +66,7 @@ const PROXY_FIELD_ORDER_PROTOCOL: Partial<Record<KnownNodeType, string[]>> = {
   relay: ["proxies"],
 };
 const PROXY_FIELD_ORDER_TLS = ["tls", "sni", "servername", "skip-cert-verify", "ech-opts", "client-fingerprint"];
-const PROXY_FIELD_ORDER_TRANSPORT = ["network", "flow", "alpn", "udp"];
+const PROXY_FIELD_ORDER_TRANSPORT = ["network", "flow", "alpn", "udp", "mptcp", "ip-version"];
 const PROXY_FIELD_ORDER_ADVANCED = ["reality-opts", "ws-opts", "grpc-opts", "h2-opts", "http-opts", "xhttp-opts"];
 const PROXY_FIELD_CHAIN_LAST = "dialer-proxy";
 const PROXY_GROUP_FIELD_ORDER = [
@@ -102,6 +105,41 @@ const UDP_SUPPORTED_TYPES = new Set<KnownNodeType>([
   "tuic",
   "socks5",
 ]);
+
+/**
+ * _rawQuery 白名单透传：解析器收集的未识别参数默认不进 YAML（未知字段可能让
+ * Mihomo 报错），只有这些确认是 Mihomo 通用拨号参数的才按需展开，且节点上
+ * 已有同名字段时不覆盖。值是原始字符串，这里按字段类型做一次安全转换。
+ */
+const RAW_QUERY_PASSTHROUGH_ALLOWLIST: Record<string, "boolean" | "string" | "number"> = {
+  mptcp: "boolean",
+  "ip-version": "string",
+  "interface-name": "string",
+  "routing-mark": "number",
+};
+
+function expandRawQueryPassthrough(node: Record<string, unknown>): void {
+  const raw = node._rawQuery;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  for (const [key, kind] of Object.entries(RAW_QUERY_PASSTHROUGH_ALLOWLIST)) {
+    if (node[key] !== undefined) continue;
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value !== "string" || !value.trim()) continue;
+    if (kind === "boolean") {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+        node[key] = true;
+      } else if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+        node[key] = false;
+      }
+    } else if (kind === "number") {
+      const n = Number.parseInt(value.trim(), 10);
+      if (Number.isFinite(n)) node[key] = n;
+    } else {
+      node[key] = value.trim();
+    }
+  }
+}
 function getOrderedProxyKeys(node: Record<string, unknown>): string[] {
   const keys = Object.keys(node).filter((k) => node[k] !== undefined && !k.startsWith("_"));
   const out: string[] = [];
@@ -132,6 +170,8 @@ function getOrderedProxyKeys(node: Record<string, unknown>): string[] {
 
 function canonicalizeProxy(node: Record<string, unknown>): Record<string, unknown> {
   const copy = sanitizeMihomoProxyNode(node);
+  // _rawQuery 白名单字段按需透传；_rawQuery/_warnings 本身以 _ 开头，不进 YAML
+  expandRawQueryPassthrough(copy);
   const type = typeof copy.type === "string" ? copy.type : "";
   if (copy.udp === undefined && UDP_SUPPORTED_TYPES.has(type as KnownNodeType)) {
     copy.udp = true;

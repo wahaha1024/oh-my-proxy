@@ -57,6 +57,25 @@ function normalizeTransport(raw: string): string {
   return v;
 }
 
+/** 往节点上合并 _rawQuery（不覆盖已有的同名键）。 */
+function withRawQuery(node: Record<string, unknown>, entries: Record<string, string>): void {
+  const existing = (node._rawQuery ?? {}) as Record<string, string>;
+  const merged: Record<string, string> = { ...existing };
+  for (const [key, value] of Object.entries(entries)) {
+    if (!(key in merged)) merged[key] = value;
+  }
+  if (Object.keys(merged).length > 0) node._rawQuery = merged;
+}
+
+function dropRawQueryKey(node: Record<string, unknown>, key: string): void {
+  const existing = node._rawQuery as Record<string, string> | undefined;
+  if (!existing || !(key in existing)) return;
+  const next = { ...existing };
+  delete next[key];
+  if (Object.keys(next).length > 0) node._rawQuery = next;
+  else delete node._rawQuery;
+}
+
 export function parseNetch(uri: string): ParsedNode {
   if (!uri.startsWith("netch://")) {
     throw new Error("无效的 Netch 链接");
@@ -96,6 +115,17 @@ export function parseNetch(uri: string): ParsedNode {
     ...(tfo !== undefined ? { tfo } : {}),
     ...(skipCertVerify ? { "skip-cert-verify": true } : {}),
   };
+
+  // MuxEnabled：Mihomo 没有按节点的 mux 开关，无法映射，进 _rawQuery 保真不丢弃；
+  // FakeType：只在 vmess tcp + http 伪装时被消费，其它传输/协议下同样进 _rawQuery。
+  const muxEnabled = parseBoolish(json.MuxEnabled);
+  if (muxEnabled !== undefined) {
+    withRawQuery(common, { MuxEnabled: muxEnabled ? "true" : "false" });
+  }
+  const fakeTypeRaw = pickString(json.FakeType);
+  if (fakeTypeRaw) {
+    withRawQuery(common, { FakeType: fakeTypeRaw });
+  }
 
   if (type === "ss") {
     const cipher = pickString(json.EncryptMethod) || "aes-256-gcm";
@@ -181,6 +211,8 @@ export function parseNetch(uri: string): ParsedNode {
       node["h2-opts"] = { host: host ? [host] : undefined, path };
     } else if (net === "http" || (net === "tcp" && fakeType === "http")) {
       node.network = "http";
+      // FakeType=http 在 tcp 下被消费为 http 伪装，从 _rawQuery 里去掉
+      if (net === "tcp" && fakeType === "http") dropRawQueryKey(node, "FakeType");
       node["http-opts"] = {
         method: "GET",
         path: path.split(",").map((p) => p.trim()).filter(Boolean),

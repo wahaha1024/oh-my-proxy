@@ -1,6 +1,13 @@
 import type { ConfigState } from "./definitions";
 import { safeParseJsonObject } from "@subboost/core/json";
-import { normalizeNodeNameFilterConfig } from "@subboost/core/subscription/node-name-filter";
+import {
+  normalizeNodeNameFilterConfig,
+  normalizeSourceFilterRules,
+} from "@subboost/core/subscription/node-name-filter";
+import {
+  normalizeLastSourceImportDiffs,
+  normalizePreviousNodesSnapshots,
+} from "@subboost/core/subscription/source-node-refresh";
 import { getConfigDraftStorageNameForUser } from "./draft-storage";
 
 export {
@@ -60,6 +67,10 @@ export function normalizePersistedConfigState(
       ? { proxyGroupAdvancedModeEnabled: state.proxyGroupAdvancedModeEnabled }
       : {}),
     nodeNameFilter: normalizeNodeNameFilterConfig(state.nodeNameFilter),
+    // 持久化节点过滤规则与导入差异快照（草稿重载后仍在；无效条目由归一化丢弃）。
+    sourceFilters: normalizeSourceFilterRules(state.sourceFilters),
+    previousNodesSnapshot: normalizePreviousNodesSnapshots(state.previousNodesSnapshot),
+    lastSourceImportDiffs: normalizeLastSourceImportDiffs(state.lastSourceImportDiffs),
     cnIpNoResolve: typeof state.cnIpNoResolve === "boolean" ? state.cnIpNoResolve : true,
     experimentalCnUseCnRuleSet:
       typeof state.experimentalCnUseCnRuleSet === "boolean" ? state.experimentalCnUseCnRuleSet : true,
@@ -79,6 +90,9 @@ export function partializeConfigState(state: ConfigState): Partial<ConfigState> 
     ruleProviderBaseUrl: state.ruleProviderBaseUrl,
     proxyGroupAdvancedModeEnabled: state.proxyGroupAdvancedModeEnabled,
     nodeNameFilter: normalizeNodeNameFilterConfig(state.nodeNameFilter),
+    sourceFilters: normalizeSourceFilterRules(state.sourceFilters),
+    previousNodesSnapshot: normalizePreviousNodesSnapshots(state.previousNodesSnapshot),
+    lastSourceImportDiffs: normalizeLastSourceImportDiffs(state.lastSourceImportDiffs),
     cnIpNoResolve: state.cnIpNoResolve,
     experimentalCnUseCnRuleSet: state.experimentalCnUseCnRuleSet,
   };

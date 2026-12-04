@@ -140,9 +140,11 @@ describe("source control state regressions", () => {
     const baseSource = { id: "source", type: "url", content: "https://example.test/sub" } as const;
 
     expect(SourceStatusPopover({ source: baseSource as never, nodes })).toBeNull();
+    // 已解析的源即使 nodeCount 缺失（节点数为 0 或来源 id 丢失）也要显示弹窗，
+    // 让用户仍能看到流量/到期信息（见 subscription-userinfo 链路缺口修复）。
     expect(
       SourceStatusPopover({ source: { ...baseSource, parsed: true } as never, nodes })
-    ).toBeNull();
+    ).not.toBeNull();
 
     mocks.getSubscriptionUserInfoDisplay.mockReturnValueOnce(null);
     render(
@@ -168,6 +170,8 @@ describe("source control state regressions", () => {
       })
     );
 
-    expect(mocks.getSubscriptionUserInfoDisplay).toHaveBeenCalledTimes(3);
+    // 新逻辑先算流量信息再决定是否返回 null（hasUserInfo 参与前置判断），
+    // 所以上面两次直接调用也会各调一次，共 2 次直接调用 + 3 次 render = 5 次。
+    expect(mocks.getSubscriptionUserInfoDisplay).toHaveBeenCalledTimes(5);
   });
 });

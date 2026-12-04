@@ -78,6 +78,23 @@ function staleOutcome(requestedHosts: string[]): CronUpdateOutcome {
   return { status: "skipped", requestedHosts, recordHosts: false };
 }
 
+/**
+ * 全源失败完成时，把本次的源健康记录（lastFetch）写回订阅配置的 extra 数据。
+ * 只写配置，不碰节点与缓存；成功刷新时不调用（成功路径已由 completeSuccess 全量写回）。
+ * 注意：只用于 all_sources_failed；配额超限（node_quota_exceeded）时不写任何缓存/
+ * 配置数据（既有契约，见 auto-update-service.test.ts），健康随下次成功刷新落库。
+ */
+function failureHealthConfigExtraData(prepared: PreparedLocalRefresh): Record<string, unknown> {
+  if (prepared.refreshResult.ok) return {};
+  if (!prepared.refreshResult.savedSources) return {};
+  return {
+    encryptedConfig: encryptJson({
+      ...prepared.config,
+      sources: prepared.refreshResult.savedSources,
+    }),
+  };
+}
+
 async function prepareLocalRefresh(
   subscription: AutoUpdateSubscriptionRow,
   currentAutoUpdateState: SubscriptionAutoUpdateStateFields,
@@ -122,7 +139,10 @@ async function completeAllSourcesFailed(params: {
     params.subscription.id,
     params.subscription.updatedAt,
     params.decision.nextAutoUpdateState.state,
-    { ...(params.decision.nextAutoUpdateState.shouldDisableAutoUpdate ? { autoUpdateInterval: null } : {}) },
+    {
+      ...failureHealthConfigExtraData(params.prepared),
+      ...(params.decision.nextAutoUpdateState.shouldDisableAutoUpdate ? { autoUpdateInterval: null } : {}),
+    },
     params.assertLease
   );
   if (!persisted) return staleOutcome(params.prepared.requestedHosts);

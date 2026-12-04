@@ -36,6 +36,14 @@ export interface BaseNode {
   type: NodeType;
   server: string;
   port: number;
+  // 通用拨号参数（Mihomo 各出站的通用 dialer 字段）
+  tfo?: boolean;
+  mptcp?: boolean;
+  "ip-version"?: string;
+  // 转换保真：解析器未映射/未识别的上游参数（原始字符串值），生成 YAML 时默认不透传；
+  // 节点级警告（降级/近似映射时写），供导入结果提示用，同样不进 YAML。
+  _rawQuery?: Record<string, string>;
+  _warnings?: string[];
   // 为保持对上游订阅/YAML 的忠实性：允许携带未显式建模的额外字段（生成时会原样输出）
   [key: string]: unknown;
 }
@@ -101,6 +109,12 @@ export interface VMessNode extends BaseNode {
   };
   "grpc-opts"?: {
     "grpc-service-name"?: string;
+  };
+  "reality-opts"?: {
+    "public-key"?: string;
+    "short-id"?: string;
+    "spider-x"?: string;
+    [key: string]: unknown;
   };
 }
 
@@ -212,8 +226,17 @@ export interface HysteriaNode extends BaseNode {
   up?: string;
   down?: string;
   ports?: string;
+  /** Mihomo hysteria v1 的 obfs 是 XPlus 混淆密码串（不是类型名）。 */
   obfs?: string;
-  _obfs?: string;
+  fingerprint?: string;
+  ca?: string;
+  "ca-str"?: string;
+  "recv-window"?: number;
+  "recv-window-conn"?: number;
+  "disable-mtu-discovery"?: boolean;
+  /** Mihomo hysteria v1 的 fast-open（QUIC 层），与通用 dialer 的 tfo 不同。 */
+  "fast-open"?: boolean;
+  "hop-interval"?: number;
   tfo?: boolean;
 }
 
@@ -224,12 +247,21 @@ export interface Hysteria2Node extends BaseNode {
   "skip-cert-verify"?: boolean;
   alpn?: string[];
   fingerprint?: string;
+  /** Mihomo hysteria2 只认 salamander（其它值进 _rawQuery，不写进 YAML）。 */
   obfs?: string;
   "obfs-password"?: string;
   up?: string;
   down?: string;
   ports?: string;
   "hop-interval"?: number | string;
+  ca?: string;
+  "ca-str"?: string;
+  cwnd?: number;
+  "udp-mtu"?: number;
+  "initial-stream-receive-window"?: number;
+  "max-stream-receive-window"?: number;
+  "initial-connection-receive-window"?: number;
+  "max-connection-receive-window"?: number;
 }
 
 export interface TuicNode extends BaseNode {
@@ -241,6 +273,9 @@ export interface TuicNode extends BaseNode {
   alpn?: string[];
   "congestion-controller"?: string;
   "udp-relay-mode"?: string;
+  "max-udp-relay-packet-size"?: number;
+  ip?: string;
+  ipv6?: string;
   "request-timeout"?: number;
   "heartbeat-interval"?: number;
   "max-open-streams"?: number;
@@ -266,6 +301,7 @@ export interface HttpNode extends BaseNode {
   username?: string;
   password?: string;
   tls?: boolean;
+  udp?: boolean;
   "skip-cert-verify"?: boolean;
   sni?: string;
   headers?: Record<string, string>;
@@ -377,8 +413,11 @@ export type ParsedNode =
 export interface ParseResult {
   nodes: ParsedNode[];
   errors: string[];
+  /** 导入警告：未识别参数（"本节点有 N 个参数未被识别"）与降级/近似映射提示；成功解析的节点也可能带警告。 */
+  warnings?: string[];
   totalParsed: number;
   totalFailed: number;
+  totalWarnings?: number;
 }
 
 /**

@@ -122,8 +122,7 @@ describe("normalizeSavedSourcesForPersistence", () => {
     ).toEqual(["same", "same-2"]);
   });
 
-  it("drops empty or invalid source subscription userinfo", () => {
-    expect(
+  it("drops empty or invalid source subscription userinfo", () => {    expect(
       normalizeSavedSourcesForPersistence([
         {
           id: "empty",
@@ -150,5 +149,56 @@ describe("normalizeSavedSourcesForPersistence", () => {
         content: "trojan://secret@example.com:443#Node",
       },
     ]);
+  });
+
+  it("preserves valid source fetch health for persistence", () => {
+    const [kept] = normalizeSavedSourcesForPersistence([
+      {
+        id: "s1",
+        type: "url",
+        content: "https://a.example/sub",
+        lastFetch: {
+          status: "failed",
+          lastFetchedAt: 1795737600000,
+          httpStatus: 404,
+          durationMs: 300,
+          nodeCount: 5,
+          nodeCountChange: 0,
+          error: "订阅链接不存在（HTTP 404）",
+          errorCategory: "network",
+          suggestion: "检查订阅链接是否正确",
+        },
+      },
+    ]);
+    expect(kept.lastFetch).toEqual({
+      status: "failed",
+      lastFetchedAt: 1795737600000,
+      httpStatus: 404,
+      durationMs: 300,
+      nodeCount: 5,
+      nodeCountChange: 0,
+      error: "订阅链接不存在（HTTP 404）",
+      errorCategory: "network",
+      suggestion: "检查订阅链接是否正确",
+    });
+  });
+
+  it("drops invalid source fetch health instead of persisting it", () => {
+    const [noTimestamp, badStatus] = normalizeSavedSourcesForPersistence([
+      {
+        id: "s1",
+        type: "url",
+        content: "https://a.example/sub",
+        lastFetch: { status: "healthy", durationMs: 100, nodeCount: 1 },
+      },
+      {
+        id: "s2",
+        type: "url",
+        content: "https://b.example/sub",
+        lastFetch: { status: "weird", lastFetchedAt: 1795737600000, durationMs: 100, nodeCount: 1 },
+      },
+    ]);
+    expect(noTimestamp).not.toHaveProperty("lastFetch");
+    expect(badStatus).not.toHaveProperty("lastFetch");
   });
 });

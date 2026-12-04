@@ -8,6 +8,11 @@
 
 import type { TuicNode } from "@subboost/core/types/node";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import {
+  applyCommonDialerOptions,
+  attachRawQuery,
+  collectRawQuery,
+} from "./raw-query";
 
 function parseBoolParam(params: URLSearchParams, keys: string[]): boolean {
   return keys.some((key) => {
@@ -121,6 +126,13 @@ export function parseTuic(uri: string): TuicNode {
     "max_idle_time",
     "maxIdleTime",
   ]);
+  const maxUdpRelayPacketSize = parseIntParam(params, [
+    "max-udp-relay-packet-size",
+    "max_udp_relay_packet_size",
+    "maxUdpRelayPacketSize",
+  ]);
+  const ip = pickParam(params, ["ip"]);
+  const ipv6 = pickParam(params, ["ipv6"]);
 
   const node: TuicNode = {
     name,
@@ -168,6 +180,18 @@ export function parseTuic(uri: string): TuicNode {
     node["max-idle-time"] = maxIdleTime;
   }
 
+  if (maxUdpRelayPacketSize !== undefined) {
+    node["max-udp-relay-packet-size"] = maxUdpRelayPacketSize;
+  }
+
+  if (ip) {
+    node.ip = ip;
+  }
+
+  if (ipv6) {
+    node.ipv6 = ipv6;
+  }
+
   if (reduceRtt) {
     node["reduce-rtt"] = true;
   }
@@ -183,6 +207,71 @@ export function parseTuic(uri: string): TuicNode {
   if (disableSni) {
     node["disable-sni"] = true;
   }
+
+  // 通用拨号参数：mptcp、ip-version（tuic 基于 QUIC/UDP，无 udp 开关；tfo 已在上面读过）
+  const dialerConsumed = applyCommonDialerOptions(node as unknown as Record<string, unknown>, params, {
+    skip: ["udp", "tfo"],
+  });
+
+  attachRawQuery(
+    node as unknown as Record<string, unknown>,
+    collectRawQuery(params, [
+      ...dialerConsumed,
+      "uuid",
+      "user",
+      "username",
+      "password",
+      "passwd",
+      "token",
+      "auth",
+      "auth_str",
+      "auth-str",
+      "congestion_control",
+      "congestion-control",
+      "congestionControl",
+      "udp_relay_mode",
+      "udp-relay-mode",
+      "udpRelayMode",
+      "alpn",
+      "sni",
+      "peer",
+      "allow_insecure",
+      "allowInsecure",
+      "allow-insecure",
+      "insecure",
+      "disable_sni",
+      "disable-sni",
+      "disableSni",
+      "fast_open",
+      "fast-open",
+      "fastOpen",
+      "tfo",
+      "reduce_rtt",
+      "reduce-rtt",
+      "reduceRtt",
+      "request-timeout",
+      "request_timeout",
+      "requestTimeout",
+      "heartbeat-interval",
+      "heartbeat_interval",
+      "heartbeatInterval",
+      "max-open-streams",
+      "max_open_streams",
+      "maxOpenStreams",
+      "max-idle-time",
+      "max_idle_time",
+      "maxIdleTime",
+      "max-udp-relay-packet-size",
+      "max_udp_relay_packet_size",
+      "maxUdpRelayPacketSize",
+      "ip",
+      "ipv6",
+      "mptcp",
+      "ip-version",
+      "ip_version",
+      "ipVersion",
+    ])
+  );
 
   return node;
 }

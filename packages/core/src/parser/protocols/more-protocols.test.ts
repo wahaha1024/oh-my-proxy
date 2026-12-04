@@ -122,9 +122,9 @@ describe("additional protocol parser contracts", () => {
       network: "grpc",
       "grpc-opts": {
         "grpc-service-name": "svc",
-        _grpcType: "gun",
-        _grpcAuthority: "authority.example.com",
       },
+      _rawQuery: { mode: "gun", authority: "authority.example.com" },
+      _warnings: [expect.stringContaining("grpc mode=gun")],
     });
     expect(() => parseTrojan("http://bad")).toThrow("无效的 Trojan 链接");
     expect(() => parseTrojan("trojan://@trojan.example.com:443")).toThrow("Trojan 配置缺少必要字段");

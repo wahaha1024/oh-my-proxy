@@ -44,6 +44,13 @@ describe("refreshNodeSnapshot", () => {
         type: "url",
         content: "https://example.com/sub?token=abc",
         lastParsedContent: "https://example.com/sub?token=abc",
+        lastFetch: {
+          status: "healthy",
+          lastFetchedAt: expect.any(Number),
+          durationMs: expect.any(Number),
+          nodeCount: 1,
+          nodeCountChange: 1,
+        },
       },
     ]);
     expect(result.nodes).toHaveLength(1);
@@ -665,5 +672,175 @@ describe("refreshNodeSnapshot", () => {
         errorMessage: "解析失败",
       }),
     ]);
+  });
+
+  it("records per-source fetch health with the node count delta on URL success", async () => {
+    const source = {
+      id: "url",
+      type: "url",
+      content: "https://url.example.com/sub",
+    };
+
+    const first = await refreshNodeSnapshot({
+      config: { sources: [source] },
+      urls: [],
+      storedNodes: [],
+      fetchUrlNodes: vi.fn(async () => ({
+        ok: true,
+        nodes: [
+          { ...node, name: "a-1" },
+          { ...node, name: "a-2", server: "a2.example.com" },
+          { ...node, name: "a-3", server: "a3.example.com" },
+        ],
+        headers: {},
+        responseStatus: 200,
+      })),
+    });
+
+    expect(first.savedSources[0].lastFetch).toMatchObject({
+      status: "healthy",
+      httpStatus: 200,
+      nodeCount: 3,
+      nodeCountChange: 3,
+    });
+    expect(first.savedSources[0].lastFetch?.lastFetchedAt).toEqual(expect.any(Number));
+    expect(first.savedSources[0].lastFetch?.durationMs).toEqual(expect.any(Number));
+
+    const second = await refreshNodeSnapshot({
+      config: { sources: first.savedSources },
+      urls: [],
+      storedNodes: first.nodes,
+      fetchUrlNodes: vi.fn(async () => ({
+        ok: true,
+        nodes: [{ ...node, name: "a-1" }],
+        headers: {},
+        responseStatus: 200,
+      })),
+    });
+
+    expect(second.savedSources[0].lastFetch).toMatchObject({
+      status: "healthy",
+      httpStatus: 200,
+      nodeCount: 1,
+      nodeCountChange: -2,
+    });
+    // 上一次的健康记录随配置透传进来，第二次刷新覆盖它而不是追加。
+    expect(second.savedSources[0].lastFetch?.lastFetchedAt).toBeGreaterThanOrEqual(
+      first.savedSources[0].lastFetch?.lastFetchedAt ?? 0
+    );
+  });
+
+  it("records actionable failure health and keeps retained nodes on URL failure", async () => {
+    const result = await refreshNodeSnapshot({
+      config: {
+        sources: [
+          {
+            id: "broken",
+            type: "url",
+            content: "https://broken.example.com/sub",
+          },
+        ],
+      },
+      urls: [],
+      storedNodes: [
+        { ...node, name: "kept-1", [SOURCE_IDS_KEY]: ["broken"] } as ParsedNode,
+        { ...node, name: "kept-2", server: "kept2.example.com", [SOURCE_IDS_KEY]: ["broken"] } as ParsedNode,
+      ],
+      fetchUrlNodes: vi.fn(async () => ({
+        ok: false,
+        nodes: [],
+        errorInfo: {
+          category: "network" as const,
+          message: "HTTP 404",
+          detail: "not found",
+          httpStatus: 404,
+        },
+        responseStatus: 404,
+      })),
+    });
+
+    expect(result.failedSourceCount).toBe(1);
+    expect(result.nodes).toHaveLength(2);
+    expect(result.savedSources[0].lastFetch).toMatchObject({
+      status: "failed",
+      httpStatus: 404,
+      // 失败时旧节点被保留：节点数记为保留数、变化为 0，而不是归零。
+      nodeCount: 2,
+      nodeCountChange: 0,
+      error: "订阅链接不存在（HTTP 404）",
+      errorCategory: "network",
+      suggestion: "检查订阅链接是否正确，或联系订阅提供方确认链接有效性",
+    });
+  });
+
+  it("records fetch health for static sources on success and on parse failure", async () => {
+    const result = await refreshNodeSnapshot({
+      config: {
+        sources: [
+          {
+            id: "static-ok",
+            type: "nodes",
+            content: "trojan://secret@static.example.com:443#Static",
+          },
+          {
+            id: "static-bad",
+            type: "nodes",
+            content: "not a node link",
+          },
+        ],
+      },
+      urls: [],
+      storedNodes: [],
+      fetchUrlNodes: vi.fn(),
+    });
+
+    expect(result.savedSources[0].lastFetch).toMatchObject({
+      status: "healthy",
+      nodeCount: 1,
+      nodeCountChange: 1,
+    });
+    expect(result.savedSources[0].lastFetch).not.toHaveProperty("httpStatus");
+    expect(result.savedSources[1].lastFetch).toMatchObject({
+      status: "failed",
+      nodeCount: 0,
+      nodeCountChange: 0,
+      error: "订阅内容解析失败，未得到可用节点",
+      errorCategory: "parse",
+      suggestion: "检查订阅链接返回的是否为有效订阅内容，或查看导入错误详情",
+    });
+  });
+
+  it("leaves previous health untouched for proxy-provider sources that are not fetched", async () => {
+    const previousHealth = {
+      status: "healthy" as const,
+      lastFetchedAt: 1795737600000,
+      durationMs: 100,
+      nodeCount: 0,
+    };
+    const result = await refreshNodeSnapshot({
+      config: {
+        sources: [
+          {
+            id: "provider",
+            type: "url",
+            content: "https://provider.example.com/sub",
+            useProxyProviders: true,
+            lastFetch: previousHealth,
+          },
+          {
+            id: "provider-never",
+            type: "url",
+            content: "https://never.example.com/sub",
+            useProxyProviders: true,
+          },
+        ],
+      },
+      urls: [],
+      storedNodes: [],
+      fetchUrlNodes: vi.fn(),
+    });
+
+    expect(result.savedSources[0].lastFetch).toEqual(previousHealth);
+    expect(result.savedSources[1]).not.toHaveProperty("lastFetch");
   });
 });

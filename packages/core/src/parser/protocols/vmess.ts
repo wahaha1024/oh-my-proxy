@@ -16,6 +16,12 @@ import type { VMessNode } from "@subboost/core/types/node";
 import { buildMihomoEchOptsFromShareValue } from "@subboost/core/mihomo/ech";
 import { splitWsPathEarlyData } from "../ws-early-data";
 import { parseUrlWithNeutralScheme, safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import {
+  addNodeWarning,
+  attachRawQuery,
+  collectRawQuery,
+  type RawQueryMap,
+} from "./raw-query";
 
 interface VMessConfig {
   v?: string;
@@ -48,6 +54,16 @@ interface VMessConfig {
   mode?: string;
   authority?: string;
   ech?: string;
+  security?: string;
+  pbk?: string;
+  sid?: string;
+  spx?: string;
+  udp?: string | number | boolean;
+  tfo?: string | number | boolean;
+  mptcp?: string | number | boolean;
+  "ip-version"?: string;
+  /** 各风格解析器收集的未识别 query 参数，随 config 带进 buildNodeFromConfig。 */
+  _rawQuery?: RawQueryMap;
 }
 
 import {
@@ -175,6 +191,41 @@ function parseShadowrocketStyleConfig(uri: string): VMessConfig {
     obfs === "wss" ||
     parseBooleanish(pickQueryParam(params, "tls")) === true ||
     pickQueryParam(params, "security") === "tls";
+  const rawQuery = collectRawQuery(params, [
+    "obfs",
+    "network",
+    "type",
+    "net",
+    "tls",
+    "security",
+    "aid",
+    "alterId",
+    "alter_id",
+    "host",
+    "obfsParam",
+    "path",
+    "wspath",
+    "sni",
+    "peer",
+    "alpn",
+    "fp",
+    "fingerprint",
+    "client-fingerprint",
+    "clientFingerprint",
+    "allowInsecure",
+    "allow_insecure",
+    "allow-insecure",
+    "insecure",
+    "ech",
+    "remarks",
+    "remark",
+    "udp",
+    "tfo",
+    "mptcp",
+    "ip-version",
+    "ip_version",
+    "ipVersion",
+  ]);
 
   return {
     ps:
@@ -194,6 +245,11 @@ function parseShadowrocketStyleConfig(uri: string): VMessConfig {
     alpn: pickQueryParam(params, "alpn") || undefined,
     fp: pickQueryParam(params, "fp", "fingerprint", "client-fingerprint", "clientFingerprint") || undefined,
     allowInsecure: pickQueryParam(params, "allowInsecure", "allow_insecure", "allow-insecure", "insecure"),
+    udp: pickQueryParam(params, "udp"),
+    tfo: pickQueryParam(params, "tfo"),
+    mptcp: pickQueryParam(params, "mptcp"),
+    "ip-version": pickQueryParam(params, "ip-version", "ip_version", "ipVersion"),
+    _rawQuery: rawQuery,
     ...(ech !== undefined ? { ech } : {}),
   };
 }
@@ -215,7 +271,46 @@ function parseStandardVmessStyleConfig(uri: string): VMessConfig {
   const tls = Boolean((tlsTag || "").trim()) || parseBooleanish(pickQueryParam(params, "tls")) === true;
   const queryHost =
     pickQueryParam(params, "host", "wsHost", "ws.host") || parseObfsHeaderHost(pickQueryParam(params, "obfsParam"));
+  const serviceNameParam = pickQueryParam(params, "serviceName", "service_name");
   const queryPath = pickQueryParam(params, "path", "wspath", "ws-path", "serviceName", "service_name");
+  const rawQuery = collectRawQuery(params, [
+    "tls",
+    "host",
+    "wsHost",
+    "ws.host",
+    "obfsParam",
+    "path",
+    "wspath",
+    "ws-path",
+    "serviceName",
+    "service_name",
+    "scy",
+    "cipher",
+    "encryption",
+    "type",
+    "security",
+    "key",
+    "sni",
+    "peer",
+    "alpn",
+    "fp",
+    "fingerprint",
+    "client-fingerprint",
+    "clientFingerprint",
+    "allowInsecure",
+    "allow_insecure",
+    "allow-insecure",
+    "insecure",
+    "mode",
+    "authority",
+    "ech",
+    "udp",
+    "tfo",
+    "mptcp",
+    "ip-version",
+    "ip_version",
+    "ipVersion",
+  ]);
 
   return {
     ps: remarks || `${server}:${port}`,
@@ -234,12 +329,20 @@ function parseStandardVmessStyleConfig(uri: string): VMessConfig {
     host: network === "quic" ? pickQueryParam(params, "type") || undefined : queryHost || undefined,
     path: network === "quic" ? pickQueryParam(params, "key") || undefined : queryPath || undefined,
     tls: tls ? "tls" : undefined,
+    // serviceName 单独留一份：buildNode 里 grpc-service-name 的优先级是
+    // serviceName > authority > path 派生；只看 path 会分不清 serviceName 和路径
+    serviceName: serviceNameParam || undefined,
     sni: pickQueryParam(params, "sni", "peer") || undefined,
     alpn: pickQueryParam(params, "alpn") || undefined,
     fp: pickQueryParam(params, "fp", "fingerprint", "client-fingerprint", "clientFingerprint") || undefined,
     allowInsecure: pickQueryParam(params, "allowInsecure", "allow_insecure", "allow-insecure", "insecure"),
     mode: pickQueryParam(params, "mode") || undefined,
     authority: pickQueryParam(params, "authority") || undefined,
+    udp: pickQueryParam(params, "udp"),
+    tfo: pickQueryParam(params, "tfo"),
+    mptcp: pickQueryParam(params, "mptcp"),
+    "ip-version": pickQueryParam(params, "ip-version", "ip_version", "ipVersion"),
+    _rawQuery: rawQuery,
     ...(ech !== undefined ? { ech } : {}),
   };
 }
@@ -269,6 +372,25 @@ function parseKitsunebiStyleConfig(uri: string): VMessConfig {
   const params = new URLSearchParams(addition);
   const ech = params.has("ech") ? params.get("ech") || "" : undefined;
   const network = pickQueryParam(params, "network", "type", "net") || "tcp";
+  const rawQuery = collectRawQuery(params, [
+    "network",
+    "type",
+    "net",
+    "ws.host",
+    "host",
+    "path",
+    "wspath",
+    "tls",
+    "sni",
+    "peer",
+    "ech",
+    "udp",
+    "tfo",
+    "mptcp",
+    "ip-version",
+    "ip_version",
+    "ipVersion",
+  ]);
 
   return {
     ps: remarks || `${server}:${port}`,
@@ -282,6 +404,11 @@ function parseKitsunebiStyleConfig(uri: string): VMessConfig {
     path: path || pickQueryParam(params, "path", "wspath") || undefined,
     tls: parseBooleanish(pickQueryParam(params, "tls")) === true ? "tls" : undefined,
     sni: pickQueryParam(params, "sni", "peer") || undefined,
+    udp: pickQueryParam(params, "udp"),
+    tfo: pickQueryParam(params, "tfo"),
+    mptcp: pickQueryParam(params, "mptcp"),
+    "ip-version": pickQueryParam(params, "ip-version", "ip_version", "ipVersion"),
+    _rawQuery: rawQuery,
     ...(ech !== undefined ? { ech } : {}),
   };
 }
@@ -344,7 +471,8 @@ function parseUriStyleConfig(uri: string): VMessConfig {
     params.get("allowInsecure") ||
     params.get("allow_insecure") ||
     params.get("allow-insecure") ||
-    params.get("insecure");
+    params.get("insecure") ||
+    (parseBooleanish(params.get("tls-verification")) === false ? "true" : undefined);
   const serviceName =
     params.get("serviceName") ||
     params.get("service_name") ||
@@ -352,6 +480,70 @@ function parseUriStyleConfig(uri: string): VMessConfig {
     "";
   const path = params.get("path") || "/";
   const remark = params.get("remark") || params.get("remarks") || "";
+  const rawQuery = collectRawQuery(params, [
+    "type",
+    "net",
+    "headerType",
+    "header_type",
+    "header-type",
+    "security",
+    "tls",
+    "tls-verification",
+    "allowInsecure",
+    "allow_insecure",
+    "allow-insecure",
+    "insecure",
+    "serviceName",
+    "service_name",
+    "service-name",
+    "path",
+    "remark",
+    "remarks",
+    "encryption",
+    "scy",
+    "cipher",
+    "aid",
+    "alterId",
+    "alter_id",
+    "id",
+    "host",
+    "edge",
+    "method",
+    "sni",
+    "peer",
+    "alpn",
+    "fp",
+    "fingerprint",
+    "client-fingerprint",
+    "clientFingerprint",
+    "packet-encoding",
+    "packet_encoding",
+    "packetEncoding",
+    "authenticated-length",
+    "authenticated_length",
+    "authenticatedLength",
+    "global-padding",
+    "global_padding",
+    "globalPadding",
+    "ech",
+    "mode",
+    "authority",
+    "pbk",
+    "public-key",
+    "public_key",
+    "publicKey",
+    "sid",
+    "short-id",
+    "short_id",
+    "shortId",
+    "spx",
+    "udp",
+    "tfo",
+    "mptcp",
+    "ip-version",
+    "ip_version",
+    "ipVersion",
+  ]);
 
   return {
     ps: safeDecodeFormUrlEncoded(url.hash.slice(1)) || safeDecodeFormUrlEncoded(remark) || "VMess 节点",
@@ -367,6 +559,10 @@ function parseUriStyleConfig(uri: string): VMessConfig {
     path: network === "grpc" ? serviceName || path.replace(/^\//, "") : path,
     method: params.get("method") || undefined,
     tls: tls ? "tls" : undefined,
+    security: security || undefined,
+    pbk: pickString(params.get("pbk") || params.get("public-key") || params.get("public_key") || params.get("publicKey")),
+    sid: pickString(params.get("sid") || params.get("short-id") || params.get("short_id") || params.get("shortId")),
+    spx: pickString(params.get("spx")),
     sni: params.get("sni") || params.get("peer") || undefined,
     alpn: params.get("alpn") || undefined,
     fp:
@@ -392,15 +588,37 @@ function parseUriStyleConfig(uri: string): VMessConfig {
       params.get("global_padding") ||
       params.get("globalPadding") ||
       undefined,
+    mode: params.get("mode") || undefined,
+    authority: params.get("authority") || undefined,
+    udp: params.get("udp") ?? undefined,
+    tfo: params.get("tfo") ?? undefined,
+    mptcp: params.get("mptcp") ?? undefined,
+    "ip-version": params.get("ip-version") || params.get("ip_version") || params.get("ipVersion") || undefined,
+    _rawQuery: rawQuery,
     ...(ech !== undefined ? { ech } : {}),
   };
 }
 
-function normalizeVmessTransport(rawNet: string): { transport: VMessNode["network"]; isHttpUpgrade: boolean } {
+function normalizeVmessTransport(rawNet: string): {
+  transport: VMessNode["network"];
+  isHttpUpgrade: boolean;
+  /** kcp/quic 无 Mihomo 对应传输时填：保留节点、按 tcp 处理并警告，不整条丢掉。 */
+  fallbackWarning?: string;
+} {
   const raw = (rawNet || "tcp").trim().toLowerCase() || "tcp";
   const normalized = raw === "none" ? "tcp" : raw === "websocket" ? "ws" : raw;
   if (normalized === "httpupgrade") {
     return { transport: "ws", isHttpUpgrade: true };
+  }
+
+  // kcp/quic 在 Mihomo vmess 里没有对应 network：不抛错丢节点，
+  // 保留节点按最接近的 tcp 处理，并在节点上写明警告（见 buildNodeFromConfig）。
+  if (normalized === "kcp" || normalized === "quic") {
+    return {
+      transport: "tcp",
+      isHttpUpgrade: false,
+      fallbackWarning: `net=${normalized} 不被 Mihomo vmess 支持，已按 tcp 处理（kcp/quic 无对应传输，实际连通性取决于服务端是否兼容 tcp）`,
+    };
   }
 
   const supported = new Set<VMessNode["network"]>(["tcp", "ws", "grpc", "h2", "http"]);
@@ -420,8 +638,17 @@ function buildNodeFromConfig(config: VMessConfig): VMessNode {
   const alterId = parseInt(String(config.aid || 0), 10);
   const cipher = config.scy || config.encryption || "auto";
   const rawNetworkInput = pickString(config.net || "tcp") || "tcp";
-  const { transport: transportRaw, isHttpUpgrade } = normalizeVmessTransport(rawNetworkInput);
-  const tls = config.tls === "tls";
+  const {
+    transport: transportRaw,
+    isHttpUpgrade,
+    fallbackWarning,
+  } = normalizeVmessTransport(rawNetworkInput);
+  const security = pickString(configRecord.security ?? config.security).toLowerCase();
+  const realityPbk = pickString(configRecord.pbk ?? config.pbk);
+  const realitySid = pickString(configRecord.sid ?? config.sid);
+  const realitySpx = pickString(configRecord.spx ?? config.spx);
+  const isReality = security === "reality" || Boolean(realityPbk);
+  const tls = config.tls === "tls" || config.tls === "reality" || isReality;
   const sni = config.sni || (config.host ? config.host.split(",")[0].trim() : "") || "";
   const isDomainFronting = Boolean(tls && sni && sni !== server);
 
@@ -444,6 +671,41 @@ function buildNodeFromConfig(config: VMessConfig): VMessNode {
     udp: true,
     tls,
   };
+
+  // 通用拨号参数：udp（默认 true）、tfo、mptcp、ip-version（URI/JSON 均可带）
+  const configUdp = parseBooleanish(configRecord.udp ?? config.udp);
+  if (configUdp !== undefined) node.udp = configUdp;
+  const configTfo = parseBooleanish(configRecord.tfo ?? config.tfo);
+  if (configTfo !== undefined) node.tfo = configTfo;
+  const configMptcp = parseBooleanish(configRecord.mptcp ?? config.mptcp);
+  if (configMptcp !== undefined) node.mptcp = configMptcp;
+  const configIpVersion = pickString(configRecord["ip-version"] ?? config["ip-version"]).toLowerCase();
+  if (configIpVersion) node["ip-version"] = configIpVersion;
+
+  // security=reality：以前只把 tls 置 true，pbk/sid/spx 全丢；现在映射到 reality-opts
+  if (isReality) {
+    const realityOpts: Record<string, unknown> = {
+      ...(realityPbk ? { "public-key": realityPbk } : {}),
+      ...(realitySid ? { "short-id": realitySid } : {}),
+      ...(realitySpx ? { "spider-x": realitySpx } : {}),
+    };
+    if (Object.keys(realityOpts).length > 0) node["reality-opts"] = realityOpts;
+  }
+
+  // kcp/quic 降级保留：节点不丢，但必须让用户知道传输被近似处理了
+  if (fallbackWarning) {
+    addNodeWarning(node as unknown as Record<string, unknown>, fallbackWarning);
+    attachRawQuery(node as unknown as Record<string, unknown>, { net: rawNetworkInput });
+    // quic 的 config.type 是由 security 派生的 QUIC 安全类型，不是 obfs type，不记录
+    if (config.type && rawNetworkInput.toLowerCase() !== "quic") {
+      attachRawQuery(node as unknown as Record<string, unknown>, { type: config.type });
+    }
+  }
+
+  // 各风格解析器收集的未识别参数
+  if (config._rawQuery) {
+    attachRawQuery(node as unknown as Record<string, unknown>, config._rawQuery);
+  }
 
   if (sni) {
     node.servername = sni;
@@ -473,6 +735,8 @@ function buildNodeFromConfig(config: VMessConfig): VMessNode {
   const fp = typeof config.fp === "string" ? config.fp.trim() : "";
   if (fp) {
     node["client-fingerprint"] = fp;
+  } else if (isReality) {
+    node["client-fingerprint"] = "chrome";
   }
 
   if (config.alpn) {
@@ -506,17 +770,33 @@ function buildNodeFromConfig(config: VMessConfig): VMessNode {
   const edge = (config.edge ?? "").trim();
   const httpMethod = normalizeHttpMethod(configRecord.method ?? config.method);
   const httpHeadersFromConfig = parseHeaderRecord(configRecord.headers ?? config.headers);
-  const grpcServiceName = pickString(configRecord.serviceName) || config.path || "";
   const grpcMode = pickString(configRecord.mode ?? config.mode);
   const grpcAuthority = pickString(configRecord.authority ?? config.authority);
+  // grpc-service-name 来源优先级：serviceName > authority > path 派生
+  const grpcServiceName = pickString(configRecord.serviceName) || grpcAuthority || config.path || "";
 
   const transport = (isHttpObfs ? "http" : transportRaw) as VMessNode["network"];
+
+  // type 只在 tcp 下用作 http 伪装；ws/h2/grpc 下的 type 不是 http 伪装，进 _rawQuery。
+  // quic 除外：标准风格里 config.type 是由 security 参数派生的 QUIC 安全类型，不是 obfs type。
+  if (config.type && !isHttpObfs && rawNetworkInput.toLowerCase() !== "quic") {
+    attachRawQuery(node as unknown as Record<string, unknown>, { type: config.type });
+  }
+  // edge 只在 ws/http 下使用；其它传输的 edge 进 _rawQuery
+  if (edge && transport !== "ws" && transport !== "http") {
+    attachRawQuery(node as unknown as Record<string, unknown>, { edge });
+  }
 
   switch (transport) {
     case "ws": {
       node.network = "ws";
       const { path: wsPath, earlyData } = splitWsPathEarlyData(config.path || "/");
-      const wsHost = splitList(config.host)?.[0];
+      const wsHosts = splitList(config.host);
+      const wsHost = wsHosts?.[0];
+      // ws-opts 的 Host 只能写一个；多 host 时保留第一个，其余进 _rawQuery 保真
+      if (wsHosts && wsHosts.length > 1) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { host: (config.host ?? "").trim() });
+      }
       const wsHeaders =
         wsHost || ua || edge
           ? {
@@ -552,11 +832,20 @@ function buildNodeFromConfig(config: VMessConfig): VMessNode {
 
     case "grpc":
       node.network = "grpc";
+      // mode 在 Mihomo 里没有对应字段，不硬编字段名，进 _rawQuery 保真并警告
       node["grpc-opts"] = {
         "grpc-service-name": grpcServiceName,
-        ...(grpcMode ? { _grpcType: grpcMode } : {}),
-        ...(grpcAuthority ? { _grpcAuthority: grpcAuthority } : {}),
-      } as VMessNode["grpc-opts"] & Record<string, unknown>;
+      };
+      if (grpcMode) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { mode: grpcMode });
+        addNodeWarning(
+          node as unknown as Record<string, unknown>,
+          `grpc mode=${grpcMode} 无法表示为 Mihomo 字段，已保留在 _rawQuery（不影响连接）`
+        );
+      }
+      if (grpcAuthority && pickString(configRecord.serviceName)) {
+        attachRawQuery(node as unknown as Record<string, unknown>, { authority: grpcAuthority });
+      }
       break;
 
     case "http": {
@@ -623,6 +912,20 @@ export function parseVMess(uri: string): VMessNode {
   let config: VMessConfig;
   if (parsedJson.ok) {
     config = parsedJson.value;
+    // JSON 里未建模的字段不丢弃，进 _rawQuery 保真
+    const knownJsonKeys = new Set([
+      "v", "ps", "add", "port", "id", "aid", "scy", "encryption", "net", "type", "host", "edge",
+      "path", "method", "headers", "tls", "sni", "alpn", "fp", "allowInsecure", "serviceName",
+      "packetEncoding", "authenticatedLength", "globalPadding", "packet-encoding",
+      "authenticated-length", "global-padding", "mode", "authority", "ech", "security", "pbk",
+      "sid", "spx", "udp", "tfo", "mptcp", "ip-version", "ipVersion", "ip_version",
+    ]);
+    const rawQuery: RawQueryMap = { ...(config._rawQuery ?? {}) };
+    for (const [key, value] of Object.entries(config as unknown as Record<string, unknown>)) {
+      if (knownJsonKeys.has(key) || value === undefined) continue;
+      rawQuery[key] = typeof value === "string" ? value : JSON.stringify(value);
+    }
+    if (Object.keys(rawQuery).length > 0) config = { ...config, _rawQuery: rawQuery };
   } else {
     if (/=\s*vmess/i.test(decoded)) {
       config = parseQuantumultVmessConfig(decoded);

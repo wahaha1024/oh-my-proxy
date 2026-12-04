@@ -701,6 +701,65 @@ describe("local subscription service", () => {
     expect(passedNodes.map((entry) => entry.name)).toEqual(["Second-1", "First-1"]);
   });
 
+  it("uses the selected source userinfo for the subscription when configured", async () => {
+    const GB = 1024 ** 3;
+    const expireA = Math.floor(Date.UTC(2026, 11, 28, 12, 0, 0) / 1000);
+    const expireB = Math.floor(Date.UTC(2027, 0, 15, 12, 0, 0) / 1000);
+    const aggregate = { upload: 100, download: 200, total: 1000, expire: Math.floor(Date.UTC(2026, 5, 1, 12, 0, 0) / 1000) };
+    const withSources = (subscriptionUserInfoSource?: string, sourcesExtra?: Record<string, unknown>) =>
+      row({
+        encryptedConfig: JSON.stringify({
+          sources: [
+            {
+              id: "source-a",
+              type: "url",
+              content: "https://a.example/sub",
+              subscriptionUserInfo: { upload: 1 * GB, download: 2 * GB, total: 10 * GB, expire: expireA },
+            },
+            {
+              id: "source-b",
+              type: "url",
+              content: "https://b.example/sub",
+              subscriptionUserInfo: { upload: 3 * GB, download: 4 * GB, total: 20 * GB, expire: expireB },
+            },
+            ...(sourcesExtra ? [sourcesExtra] : []),
+          ],
+          ...(subscriptionUserInfoSource ? { subscriptionUserInfoSource } : {}),
+        }),
+        encryptedSubscriptionInfo: JSON.stringify(aggregate),
+      });
+
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(withSources("source-a"));
+    await expect(generateSubscriptionYaml("select-a")).resolves.toMatchObject({
+      subscriptionInfo: { upload: 1 * GB, download: 2 * GB, total: 10 * GB, expire: expireA },
+    });
+
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(withSources("source-b"));
+    await expect(generateSubscriptionYaml("select-b")).resolves.toMatchObject({
+      subscriptionInfo: { upload: 3 * GB, download: 4 * GB, total: 20 * GB, expire: expireB },
+    });
+
+    // 切回自动聚合：恢复存的聚合值。
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(withSources());
+    await expect(generateSubscriptionYaml("auto")).resolves.toMatchObject({
+      subscriptionInfo: aggregate,
+    });
+
+    // 选不存在的源：回退聚合。
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(withSources("missing-source"));
+    await expect(generateSubscriptionYaml("select-missing")).resolves.toMatchObject({
+      subscriptionInfo: aggregate,
+    });
+
+    // 选中的源没有可用 userinfo：回退聚合。
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(
+      withSources("source-c", { id: "source-c", type: "url", content: "https://c.example/sub" })
+    );
+    await expect(generateSubscriptionYaml("select-empty")).resolves.toMatchObject({
+      subscriptionInfo: aggregate,
+    });
+  });
+
   it("fills subscription info from node hints while letting stored values win", async () => {
     mocks.prisma.subscription.findUnique.mockResolvedValueOnce(
       row({

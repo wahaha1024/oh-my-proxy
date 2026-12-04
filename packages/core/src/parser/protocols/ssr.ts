@@ -10,6 +10,7 @@
 import { decodeBase64 } from "../base64";
 import type { SSRNode } from "@subboost/core/types/node";
 import { safeDecodeFormUrlEncoded, safeDecodeURIComponent } from "./url-decode";
+import { attachRawQuery, collectRawQuery, parseRawBoolish } from "./raw-query";
 
 function safeDecodeSsrBase64(value: string): string {
   const v = (value ?? "").trim();
@@ -121,6 +122,31 @@ export function parseSSR(uri: string): SSRNode {
   if (obfsparam) {
     node["obfs-param"] = obfsparam;
   }
+
+  // 通用拨号参数（以前 udp 固定 true，tfo/mptcp/ip-version 未读）
+  const consumedQueryKeys = ["remarks", "remark", "protoparam", "protocol-param", "obfsparam", "obfs-param", "group"];
+  const udp = parseRawBoolish(params.udp ?? params["udp-relay"]);
+  if (udp !== undefined) {
+    node.udp = udp;
+    consumedQueryKeys.push("udp", "udp-relay");
+  }
+  const tfo = parseRawBoolish(params.tfo ?? params["fast-open"]);
+  if (tfo !== undefined) {
+    node.tfo = tfo;
+    consumedQueryKeys.push("tfo", "fast-open");
+  }
+  const mptcp = parseRawBoolish(params.mptcp);
+  if (mptcp !== undefined) {
+    node.mptcp = mptcp;
+    consumedQueryKeys.push("mptcp");
+  }
+  const ipVersion = (params["ip-version"] || params.ip_version || params.ipVersion || "").trim().toLowerCase();
+  if (ipVersion) {
+    node["ip-version"] = ipVersion;
+    consumedQueryKeys.push("ip-version", "ip_version", "ipVersion");
+  }
+
+  attachRawQuery(node as unknown as Record<string, unknown>, collectRawQuery(params, consumedQueryKeys));
 
   return node;
 }

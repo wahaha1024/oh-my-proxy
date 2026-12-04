@@ -21,8 +21,17 @@ import type { SubscriptionUserInfo } from "@subboost/core/subscription/subscript
 import { tryNormalizeSubscriptionUrlInput } from "@subboost/core/subscription/url-input";
 import {
   DEFAULT_NODE_NAME_FILTER_CONFIG,
+  DEFAULT_SOURCE_FILTER_RULES,
   type NodeNameFilterConfig,
+  type SourceFilterRule,
 } from "@subboost/core/subscription/node-name-filter";
+import type {
+  LastSourceImportDiffs,
+  PreviousNodesSnapshots,
+} from "@subboost/core/subscription/source-node-refresh";
+// 源健康记录的 UI 侧类型（与服务端 SourceFetchHealth 结构一致；
+// UI 不直接依赖 server-core，故用展示组件里定义的本地类型）。
+import type { SourceHealthInput } from "@subboost/ui/product/subscription/source-health-badge";
 import { getActiveProductApiAdapter } from "@subboost/ui/product/api-adapter";
 import {
   getNodeSourceIds,
@@ -39,6 +48,7 @@ export type RuleSetDraft = Omit<CustomRuleSet, "target">;
 export type { BuiltinRuleEdits, CustomRuleSet, GroupListenerBinding, GroupListenerTarget, ProxyGroupAdvancedConfig };
 export type { DialerProxyGroup, SubBoostTemplateConfig } from "@subboost/core/types/template-config";
 export type { NodeNameFilterConfig } from "@subboost/core/subscription/node-name-filter";
+export type { SourceFilterRule } from "@subboost/core/subscription/node-name-filter";
 
 export type ConfigHistoryEntry =
   | string
@@ -77,6 +87,8 @@ export interface SubscriptionSource {
   nameTemplate?: string;
   // 节点名前缀（可选）：直接拼在生成后的节点名前面
   nodePrefix?: string;
+  // 最近一次抓取的健康记录（服务端 refresh 写入，随订阅配置持久化；无记录 = 从未抓取）
+  lastFetch?: SourceHealthInput;
   // URL 源使用 proxy-providers 模式：不在 SubBoost 内拉取/解析节点，仅在最终配置中写入 proxy-providers 供客户端拉取
   useProxyProviders?: boolean;
   // 独立的流量/到期元信息 URL（可选）
@@ -182,6 +194,14 @@ export interface ConfigState {
   parseErrors: string[];
   isLoading: boolean;
   nodeNameFilter: NodeNameFilterConfig;
+  // 持久化节点过滤规则（订阅配置顶层 sourceFilters）：按源 / 标签 / 协议 / 正则
+  // 排除节点，刷新与生成时自动应用。规则编辑见产品组件 source-filter-editor。
+  sourceFilters: SourceFilterRule[];
+
+  // 导入差异快照（订阅配置顶层 previousNodesSnapshot / lastSourceImportDiffs）：
+  // 每个源只保留上一版节点快照 + 最近一次导入的差异摘要，用于导入后回滚。
+  previousNodesSnapshot: PreviousNodesSnapshots;
+  lastSourceImportDiffs: LastSourceImportDiffs;
 
   // 订阅源
   sources: SubscriptionSource[];
@@ -242,6 +262,12 @@ export interface ConfigState {
   historyIndex: number;
 }
 
+/** 回滚到上一版快照的结果：恢复的节点数；无快照时 restoredCount 为 0 且不做任何事。 */
+export type SourceImportRollbackOutcome = {
+  restoredCount: number;
+  hasSnapshot: boolean;
+};
+
 export interface ConfigActions {
   // 订阅源操作
   setSources: (sources: SubscriptionSource[]) => void;
@@ -259,6 +285,10 @@ export interface ConfigActions {
   moveNode: (nodeName: string, direction: "up" | "down") => void;
   setNodeOrder: (nodeName: string, order: number, scopeNodeNames?: string[]) => void;
   setNodeNameFilter: (config: NodeNameFilterConfig) => void;
+  // 持久化节点过滤规则（sourceFilters）：增删改/开关后即重新生成配置。
+  setSourceFilters: (rules: SourceFilterRule[]) => void;
+  // 把某个源的节点恢复到上一版快照（只动该源的节点；无快照时不做任何事）。
+  rollbackSourceToPreviousSnapshot: (sourceId: string) => SourceImportRollbackOutcome;
 
   // 模板和配置
   setTemplate: (template: TemplateType) => void;
@@ -360,6 +390,9 @@ export const initialState: ConfigState = {
     enabled: DEFAULT_NODE_NAME_FILTER_CONFIG.enabled,
     excludeRegexes: [...DEFAULT_NODE_NAME_FILTER_CONFIG.excludeRegexes],
   },
+  sourceFilters: [...DEFAULT_SOURCE_FILTER_RULES],
+  previousNodesSnapshot: {},
+  lastSourceImportDiffs: {},
   sources: [
     { id: "1", type: "url", content: "" },
     { id: "2", type: "yaml", content: "" },

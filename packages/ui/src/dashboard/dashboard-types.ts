@@ -21,6 +21,8 @@ export interface Subscription {
   autoUpdateInterval: number | null;
   autoUpdateState: SubscriptionAutoUpdateState;
   smartNodeMatchingEnabled: boolean;
+  /** 各源 subscriptionUserInfo.expire 的最早值（秒级 UTC 时间戳），无有效到期时间时为 null。 */
+  expire?: number | null;
   lastUpdatedAt: string | null;
   lastAccessedAt: string | null;
   createdAt: string;

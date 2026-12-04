@@ -30,7 +30,16 @@ function formatExpireDate(expireSeconds: number): string {
 export function getSubscriptionUserInfoDisplay(
   info?: SubscriptionUserInfo,
   nodes: ParsedNode[] = []
-): { traffic: string | null; expire: string | null } {
+): {
+  traffic: string | null;
+  expire: string | null;
+  /** 套餐总流量（格式化后），无总量时为 null */
+  total: string | null;
+  /** 剩余流量（格式化后），无总量时为 null */
+  remaining: string | null;
+  /** 已用占比 0-100（保留一位小数），无总量时为 null */
+  usagePercent: number | null;
+} {
   const safeInfo = resolveSubscriptionUserInfo(info, nodes);
   const upload = typeof safeInfo.upload === "number" && Number.isFinite(safeInfo.upload) ? safeInfo.upload : 0;
   const download = typeof safeInfo.download === "number" && Number.isFinite(safeInfo.download) ? safeInfo.download : 0;
@@ -50,5 +59,16 @@ export function getSubscriptionUserInfoDisplay(
       : null;
   const expire = expireFromHeader || null;
 
-  return { traffic, expire };
+  const total =
+    typeof safeInfo.total === "number" && Number.isFinite(safeInfo.total) && safeInfo.total > 0
+      ? safeInfo.total
+      : null;
+
+  return {
+    traffic,
+    expire,
+    total: total === null ? null : formatBytes(total),
+    remaining: total === null ? null : formatBytes(Math.max(total - used, 0)),
+    usagePercent: total === null ? null : Math.round(Math.min(used / total, 1) * 1000) / 10,
+  };
 }
