@@ -218,6 +218,8 @@ export function useEditingSubscriptionLoader({
               // 最近一次抓取的健康记录（服务端 refresh 写入）。
               lastFetch?: import("@subboost/ui/product/subscription/source-health-badge").SourceHealthInput;
               useProxyProviders?: boolean;
+              // 禁用标记：只认 false，缺失即启用。
+              enabled?: boolean;
               userinfoUrl?: string;
               userinfoUserAgent?: string;
               lastParsedTag?: string;
@@ -286,6 +288,8 @@ export function useEditingSubscriptionLoader({
               ...(typeof s.nodePrefix === "string" && s.nodePrefix.trim() ? { nodePrefix: s.nodePrefix.trim() } : {}),
               ...(hasSubscriptionUserInfo(s.subscriptionUserInfo) ? { subscriptionUserInfo: s.subscriptionUserInfo } : {}),
               ...(s.type === "url" && s.useProxyProviders ? { useProxyProviders: true } : {}),
+              // 禁用标记只认 false：缺失即启用；加载时不写这行，禁用的源会被悄悄恢复成启用。
+              ...(s.enabled === false ? { enabled: false } : {}),
               ...(s.type === "url" && typeof s.userinfoUrl === "string" && s.userinfoUrl.trim()
                 ? { userinfoUrl: tryNormalizeSubscriptionUrlInput(s.userinfoUrl) ?? s.userinfoUrl.trim() }
                 : {}),
@@ -350,6 +354,8 @@ export function useEditingSubscriptionLoader({
               ...(typeof s.nodePrefix === "string" && s.nodePrefix.trim() ? { nodePrefix: s.nodePrefix.trim() } : {}),
               ...(hasSubscriptionUserInfo(subscriptionUserInfo) ? { subscriptionUserInfo } : {}),
               ...(s.type === "url" && s.useProxyProviders ? { useProxyProviders: true } : {}),
+              // 禁用标记只认 false：缺失即启用；加载时不写这行，禁用的源会被悄悄恢复成启用。
+              ...(s.enabled === false ? { enabled: false } : {}),
               ...(s.type === "url" && typeof s.userinfoUrl === "string" && s.userinfoUrl.trim()
                 ? { userinfoUrl: tryNormalizeSubscriptionUrlInput(s.userinfoUrl) ?? s.userinfoUrl.trim() }
                 : {}),

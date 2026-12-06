@@ -481,6 +481,57 @@ describe("useEditingSubscriptionLoader", () => {
     expect(restoredSources[1]).not.toHaveProperty("subscriptionUserInfo");
   });
 
+  it("restores the saved disabled flag for a source on load", async () => {
+    const options = makeOptions({
+      loadSubscription: vi.fn(async () =>
+        response(200, {
+          subscription: {
+            id: "sub-1",
+            token: "token-1",
+            name: "Disabled Source",
+            urls: ["https://one.example/sub", "https://two.example/sub"],
+            nodes: [node("One", { _sourceIds: ["source-1"] })],
+            config: {
+              sources: [
+                {
+                  id: "source-1",
+                  type: "url",
+                  content: "https://one.example/sub",
+                },
+                {
+                  id: "source-2",
+                  type: "url",
+                  content: "https://two.example/sub",
+                  enabled: false,
+                },
+              ],
+            },
+          },
+        })
+      ),
+    });
+
+    useEditingSubscriptionLoader(options);
+    await flushAsync();
+
+    expect(options.setStoreSources).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: "source-1",
+        type: "url",
+        content: "https://one.example/sub",
+      }),
+      expect.objectContaining({
+        id: "source-2",
+        type: "url",
+        content: "https://two.example/sub",
+        enabled: false,
+      }),
+    ]);
+    const restoredSources = options.setStoreSources.mock.calls[0][0];
+    expect(restoredSources[0]).not.toHaveProperty("enabled");
+    expect(restoredSources[1]).toHaveProperty("enabled", false);
+  });
+
   it("preserves current non-url sources when subscription urls still match", async () => {
     const { reset, generateConfig } = resetStoreState({
       sources: [
