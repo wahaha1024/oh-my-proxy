@@ -93,6 +93,25 @@ describe("importSubscriptionFromUrl", () => {
     expect(fetchText).toHaveBeenCalledWith(expect.objectContaining({ userAgent: "mihomo/1.19.24" }));
   });
 
+  it("passes the HTTP status through on success for source health", async () => {
+    const result = await importSubscriptionFromUrl(
+      { url: "https://example.com/sub.yaml" },
+      {
+        fetchText: async () => ({
+          ok: true,
+          content: mihomoYaml,
+          headers: { "content-type": "text/yaml" },
+          responseStatus: 200,
+        }),
+        userAgents: ["ok"],
+      }
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.responseStatus).toBe(200);
+  });
+
   it("returns structured network failures", async () => {
     const result = await importSubscriptionFromUrl(
       { url: "https://example.com/sub.yaml" },

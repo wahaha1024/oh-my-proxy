@@ -58,6 +58,8 @@ export type SourceImportSuccess = {
   headers: Record<string, string>;
   parsedNodes: ParsedNode[];
   parseErrors: string[];
+  /** 成功抓取的 HTTP 状态码（供源健康记录 lastFetch.httpStatus 使用）。 */
+  responseStatus?: number;
   /** 仅当请求传入 previousNodes 时才有：新增/删除/修改的数量与名字。 */
   diff?: SourceImportDiff;
 };
@@ -92,6 +94,7 @@ type ParsedAttempt =
       content: string;
       headers: Record<string, string>;
       parsed: ParseResult;
+      responseStatus?: number;
     }
   | {
       ok: false;
@@ -227,6 +230,7 @@ async function fetchAndParseWithUserAgent(
     content: response.content,
     headers: normalizeHeaders(response.headers),
     parsed: parseSubscription(response.content),
+    responseStatus: response.responseStatus,
   };
 }
 
@@ -351,6 +355,7 @@ export async function importSubscriptionFromUrl(
     headers: { ...best.headers, ...supplementalHeaders },
     parsedNodes: best.parsed.nodes,
     parseErrors: best.parsed.errors,
+    responseStatus: best.responseStatus,
     ...(diff ? { diff } : {}),
   };
 }

@@ -91,8 +91,8 @@ export function SourceFilterEditor({
   nodeNameFilter,
   onChange,
 }: SourceFilterEditorProps) {
-  const safeRules = Array.isArray(rules) ? rules : [];
-  const safeSources = Array.isArray(sources) ? sources : [];
+  const safeRules = React.useMemo(() => (Array.isArray(rules) ? rules : []), [rules]);
+  const safeSources = React.useMemo(() => (Array.isArray(sources) ? sources : []), [sources]);
 
   // 实时试算：被过滤总数 + 每条规则的过滤数（节点按首条命中规则归属）。
   const filterResult = React.useMemo(() => {
