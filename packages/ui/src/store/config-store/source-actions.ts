@@ -282,6 +282,8 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
       const { sources } = get();
       const source = sources.find((s) => s.id === sourceId);
       if (!source || !source.content.trim()) return;
+      // 已禁用的源不参与导入（导入按钮本身也会禁用，这里是兜底）。
+      if (source.enabled === false) return;
       const operation = importOperations.startSingle(source);
 
       const currentSourceContent =
@@ -547,6 +549,8 @@ export function createSourceActions(set: SetState, get: GetState, setAndGenerate
       >();
 
       for (const source of sources) {
+        // 已禁用的源不参与导入：与服务端 refresh 跳过它保持一致。
+        if (source.enabled === false) continue;
         if (!source.content.trim()) continue;
 
         try {

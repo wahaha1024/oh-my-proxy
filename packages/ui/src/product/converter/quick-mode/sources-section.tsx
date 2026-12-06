@@ -1,4 +1,4 @@
-import { X, AlertCircle, AlertTriangle, Check, Loader2, Maximize2, ChevronUp, ChevronDown } from "lucide-react";
+import { X, AlertCircle, AlertTriangle, Check, Eye, EyeOff, Loader2, Maximize2, ChevronUp, ChevronDown } from "lucide-react";
 import { Button } from "@subboost/ui/components/ui/button";
 import { IconButton } from "@subboost/ui/components/ui/icon-button";
 import { Textarea } from "@subboost/ui/components/ui/textarea";
@@ -29,6 +29,7 @@ export function SourcesSection() {
     setShowAddMenu,
     showAddMenu,
     sources,
+    toggleSourceEnabled,
     updateSource,
     updateSourceMeta,
     updateSourceType,
@@ -47,9 +48,12 @@ export function SourcesSection() {
             total: sources.length,
           });
           const sourceNodes = nodesBySourceId.get(source.id) ?? [];
+          const isDisabled = source.enabled === false;
           return (
-            <div key={source.id} className="flex flex-col gap-1.5 flex-shrink-0">
-              {/* Source Header */}
+            <div
+              key={source.id}
+              className={cn("flex flex-col gap-1.5 flex-shrink-0", isDisabled && "opacity-50")}
+            >  {/* Source Header */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <SourceTypeChoices value={source.type} onChange={(type) => updateSourceType(source.id, type)} />
@@ -94,7 +98,7 @@ export function SourcesSection() {
                     label={source.parsing ? "导入中" : source.parsed ? "重新导入" : "导入此源"}
                     variant="ghost"
                     onClick={() => void handleImportSource(source.id)}
-                    disabled={!source.content.trim() || source.parsing}
+                    disabled={!source.content.trim() || source.parsing || isDisabled}
                     className={cn(
                       "h-6 w-6 rounded p-1 transition-colors disabled:opacity-100",
                       source.parsing
@@ -111,6 +115,19 @@ export function SourcesSection() {
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </IconButton>
+                  <IconButton
+                    label={isDisabled ? "重新启用此源" : "禁用此源"}
+                    variant="ghost"
+                    onClick={() => void toggleSourceEnabled(source.id)}
+                    className="h-6 w-6 rounded p-1 text-white/50 transition-colors hover:text-amber-300"
+                    title={isDisabled ? "重新启用" : "禁用此源（保留配置，不参与抓取/合并）"}
+                  >
+                    {isDisabled ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                   </IconButton>
                   {sources.length > 1 && (
@@ -132,6 +149,7 @@ export function SourcesSection() {
                   value={source.content}
                   onChange={(e) => updateSource(source.id, e.target.value)}
                   placeholder={typeInfo.placeholder}
+                  disabled={isDisabled}
                   className="text-xs h-9"
                 />
               ) : (
@@ -139,6 +157,7 @@ export function SourcesSection() {
                   value={source.content}
                   onChange={(e) => updateSource(source.id, e.target.value)}
                   placeholder={typeInfo.placeholder}
+                  disabled={isDisabled}
                   className={cn(
                     "text-xs resize-none",
                     sources.length === 1 ? "flex-1 min-h-[100px]" : "min-h-[140px] md:min-h-[180px] xl:min-h-[80px]"

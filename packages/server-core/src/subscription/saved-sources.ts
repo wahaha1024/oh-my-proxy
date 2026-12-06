@@ -16,6 +16,12 @@ export type SavedSource = {
   type: SavedSourceType;
   content: string;
   useProxyProviders?: boolean;
+  /**
+   * 是否启用：默认启用（字段缺失 = 启用，保证老数据兼容）；
+   * false = 保留配置但不参与抓取/合并（禁用不删除）。
+   * 与 GroupListenerBinding 的 enabled 约定一致。
+   */
+  enabled?: boolean;
   userinfoUrl?: string;
   userinfoUserAgent?: string;
   subscriptionUserInfo?: SubscriptionUserInfo;
@@ -102,6 +108,9 @@ export function normalizeSavedSourcesForPersistence(
       type,
       content: type === "url" ? normalizeUrlContent(content) : content,
       ...(type === "url" && record.useProxyProviders === true ? { useProxyProviders: true } : {}),
+      // 禁用标记只持久化 false：缺失即启用，与老数据形态一致；
+      // 不写这一行，buildSource 重建对象时会把前端开关的值悄悄丢掉。
+      ...(record.enabled === false ? { enabled: false } : {}),
       ...(type === "url" && userinfoUrl ? { userinfoUrl: normalizeUrlContent(userinfoUrl) } : {}),
       ...(type === "url" && userinfoUserAgent ? { userinfoUserAgent } : {}),
       ...(subscriptionUserInfo ? { subscriptionUserInfo } : {}),

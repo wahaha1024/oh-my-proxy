@@ -91,6 +91,12 @@ export interface SubscriptionSource {
   lastFetch?: SourceHealthInput;
   // URL 源使用 proxy-providers 模式：不在 SubBoost 内拉取/解析节点，仅在最终配置中写入 proxy-providers 供客户端拉取
   useProxyProviders?: boolean;
+  /**
+   * 是否启用：默认启用（字段缺失 = 启用，保证老数据兼容）；
+   * false = 保留配置但不参与抓取/合并（禁用不删除）。
+   * 与 GroupListenerBinding 的 enabled 约定一致。
+   */
+  enabled?: boolean;
   // 独立的流量/到期元信息 URL（可选）
   userinfoUrl?: string;
   // 获取流量/到期元信息时使用的自定义 User-Agent（可选）

@@ -196,6 +196,8 @@ export function resolveEarliestSourceExpire(sources: unknown): number | null {
   let earliest: number | undefined;
   for (const source of sources) {
     if (!isRecord(source)) continue;
+    // 已禁用的来源不参与：它的过期时间不应再让整个订阅挂“已到期”。
+    if (source.enabled === false) continue;
     const userInfo = source.subscriptionUserInfo;
     if (!isRecord(userInfo)) continue;
     const expire = normalizeSourceExpireTimestampSeconds(userInfo.expire);
@@ -217,7 +219,13 @@ export function serializeSubscriptionSummaryData(
     token: subscription.token,
     subscriptionUrl: options.subscriptionUrl,
     ...(options.yamlUrl ? { yamlUrl: options.yamlUrl } : {}),
-    ...(options.includeCounts ? { nodeCount: secrets.nodes.length, sourceCount: sources.length } : {}),
+    ...(options.includeCounts
+      ? {
+          nodeCount: secrets.nodes.length,
+          sourceCount: sources.length,
+          disabledSourceCount: sources.filter((source) => isRecord(source) && source.enabled === false).length,
+        }
+      : {}),
     isPrimary: subscription.isPrimary,
     autoUpdateInterval: subscription.autoUpdateInterval ?? null,
     smartNodeMatchingEnabled: resolveSmartNodeMatchingEnabled(secrets.config),

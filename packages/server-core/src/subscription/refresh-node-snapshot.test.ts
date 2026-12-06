@@ -843,4 +843,86 @@ describe("refreshNodeSnapshot", () => {
     expect(result.savedSources[0].lastFetch).toEqual(previousHealth);
     expect(result.savedSources[1]).not.toHaveProperty("lastFetch");
   });
+
+  it("skips disabled URL sources: no fetch, old nodes detached, source kept", async () => {
+    const fetchUrlNodes = vi.fn(async (source) =>
+      source.id === "active"
+        ? { ok: true, nodes: [node], headers: {} }
+        : { ok: false, nodes: [], headers: {} }
+    );
+
+    const result = await refreshNodeSnapshot({
+      config: {
+        sources: [
+          { id: "disabled", type: "url", content: "https://disabled.example.com/sub", enabled: false },
+          { id: "active", type: "url", content: "https://active.example.com/sub" },
+        ],
+      },
+      urls: [],
+      storedNodes: [
+        {
+          ...node,
+          name: "old disabled node",
+          server: "disabled.example.com",
+          [SOURCE_IDS_KEY]: ["disabled"],
+        } as ParsedNode,
+      ],
+      fetchUrlNodes,
+    });
+
+    // 禁用的源不抓取，只抓启用的源。
+    expect(fetchUrlNodes).toHaveBeenCalledTimes(1);
+    expect(fetchUrlNodes).toHaveBeenCalledWith(expect.objectContaining({ id: "active" }));
+    expect(fetchUrlNodes).not.toHaveBeenCalledWith(expect.objectContaining({ id: "disabled" }));
+    // 旧节点被剥离，只剩启用源抓回的节点。
+    expect(result.nodes.map((item) => item.name)).toEqual(["node-a"]);
+    expect(result.refreshableSourceCount).toBe(1);
+    expect(result.detachedSourceCount).toBe(1);
+    expect(result.attemptedUrlFetch).toBe(true);
+    // 来源保留在结果里（不删除），只是带 enabled:false；启用的源不带该字段。
+    expect(result.savedSources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "disabled", enabled: false }),
+        expect.objectContaining({ id: "active" }),
+      ])
+    );
+    expect(result.savedSources.find((s) => s.id === "active")).not.toHaveProperty("enabled");
+  });
+
+  it("detaches disabled static sources and re-fetches them once re-enabled", async () => {
+    const staticContent = "trojan://secret@static.example.com:443#static-1";
+
+    // 禁用时：不解析，旧节点被剥离，来源保留。
+    const disabled = await refreshNodeSnapshot({
+      config: {
+        sources: [{ id: "static", type: "nodes", content: staticContent, enabled: false }],
+      },
+      urls: [],
+      storedNodes: [
+        {
+          ...node,
+          name: "static-1",
+          server: "static.example.com",
+          [SOURCE_IDS_KEY]: ["static"],
+        } as ParsedNode,
+      ],
+      fetchUrlNodes: vi.fn(),
+    });
+    expect(disabled.nodes).toHaveLength(0);
+    expect(disabled.savedSources).toEqual([expect.objectContaining({ id: "static", enabled: false })]);
+    expect(disabled.detachedSourceCount).toBe(1);
+
+    // 重新启用（去掉 enabled）：再次解析并合并回来。
+    const enabled = await refreshNodeSnapshot({
+      config: {
+        sources: [{ id: "static", type: "nodes", content: staticContent }],
+      },
+      urls: [],
+      storedNodes: [],
+      fetchUrlNodes: vi.fn(),
+    });
+    expect(enabled.nodes.map((item) => item.name)).toEqual(["static-1"]);
+    expect(enabled.savedSources).toEqual([expect.objectContaining({ id: "static" })]);
+    expect(enabled.savedSources[0]).not.toHaveProperty("enabled");
+  });
 });

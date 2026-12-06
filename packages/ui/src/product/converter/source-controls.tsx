@@ -75,6 +75,18 @@ export function SourceStatusPopover({
 }) {
   const userInfo = getSubscriptionUserInfoDisplay(source.subscriptionUserInfo, nodes);
   const hasUserInfo = Boolean(userInfo && (userInfo.traffic || userInfo.expire));
+  // 已禁用的源：不参与抓取/合并，显示灰色“已禁用”徽章，不显示节点数/流量弹窗，
+  // 避免用户误以为它还在工作。
+  if (source.enabled === false) {
+    return (
+      <span
+        className="whitespace-nowrap rounded-full border border-white/20 bg-white/5 px-2 py-0.5 text-xs font-semibold text-white/40"
+        title="已禁用：保留配置，不参与抓取/合并"
+      >
+        已禁用
+      </span>
+    );
+  }
   // 节点数为 0 或来源 id 丢失时 nodeCount 为 undefined，但只要源已解析、有流量
   // 信息或有健康记录就显示弹窗，避免“节点被过滤/数量为 0 后流量也看不见”，
   // 也避免失败的源连健康原因都看不到。

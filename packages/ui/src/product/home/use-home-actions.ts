@@ -186,7 +186,10 @@ export function useHomeActions({
     trackSourceImportResults,
   ]);
 
-  const hasValidSources = React.useMemo(() => storeSources.some((s) => s.content.trim()), [storeSources]);
+  const hasValidSources = React.useMemo(
+    () => storeSources.some((s) => s.content.trim() && s.enabled !== false),
+    [storeSources]
+  );
 
   return { handleDownload, handleGenerate, hasValidSources };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, AlertTriangle, Check, Loader2, Maximize2, Server, X, ChevronUp, ChevronDown } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Eye, EyeOff, Loader2, Maximize2, Server, X, ChevronUp, ChevronDown } from "lucide-react";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { IconButton } from "@subboost/ui/components/ui/icon-button";
 import { Input } from "@subboost/ui/components/ui/input";
@@ -39,6 +39,7 @@ export function InputSection({
     setShowAddMenu,
     showAddMenu,
     sources,
+    toggleSourceEnabled,
     updateSource,
     updateSourceMeta,
     updateSourceType,
@@ -80,8 +81,9 @@ export function InputSection({
               total: sources.length,
             });
             const sourceNodes = nodesBySourceId.get(source.id) ?? [];
+            const isDisabled = source.enabled === false;
             return (
-              <div key={source.id} className="space-y-1">
+              <div key={source.id} className={cn("space-y-1", isDisabled && "opacity-50")}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <SourceTypeChoices
@@ -99,6 +101,7 @@ export function InputSection({
                       placeholder="节点前缀"
                       aria-label="节点前缀"
                       title="节点名前缀（可选，留空不添加）"
+                      disabled={isDisabled}
                       className="h-6 w-28 text-xs"
                     />
                     {(source.errorInfo || source.error) && (
@@ -138,7 +141,7 @@ export function InputSection({
                       label={source.parsing ? "导入中" : source.parsed ? "重新导入" : "导入此源"}
                       variant="ghost"
                       onClick={() => void handleImportSource(source.id)}
-                      disabled={!source.content.trim() || source.parsing}
+                      disabled={!source.content.trim() || source.parsing || isDisabled}
                       className={cn(
                         "h-6 w-6 rounded p-1 transition-colors disabled:opacity-100",
                         source.parsing
@@ -155,6 +158,19 @@ export function InputSection({
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       ) : (
                         <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </IconButton>
+                    <IconButton
+                      label={isDisabled ? "重新启用此源" : "禁用此源"}
+                      variant="ghost"
+                      onClick={() => void toggleSourceEnabled(source.id)}
+                      className="h-6 w-6 rounded p-1 text-white/50 transition-colors hover:text-amber-300"
+                      title={isDisabled ? "重新启用" : "禁用此源（保留配置，不参与抓取/合并）"}
+                    >
+                      {isDisabled ? (
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </IconButton>
                     {sources.length > 1 && (
@@ -174,6 +190,7 @@ export function InputSection({
                     value={source.content}
                     onChange={(e) => updateSource(source.id, e.target.value)}
                     placeholder={typeInfo.placeholder}
+                    disabled={isDisabled}
                     className="text-xs h-8"
                   />
                 ) : (
@@ -181,6 +198,7 @@ export function InputSection({
                     value={source.content}
                     onChange={(e) => updateSource(source.id, e.target.value)}
                     placeholder={typeInfo.placeholder}
+                    disabled={isDisabled}
                     className="text-xs resize-none min-h-[60px]"
                   />
                 )}

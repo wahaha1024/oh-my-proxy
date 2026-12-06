@@ -143,6 +143,10 @@ export async function refreshNodeSnapshot(
   });
   let refreshedSavedSources = savedSources.map((source) => ({ ...source }));
   const validSourceIds = new Set(savedSources.map((source) => source.id));
+  // 启用的来源：禁用的来源保留在 savedSources / refreshedSavedSources 里
+  //（不删除，关闭开关即可恢复），但不参与抓取、合并与用量统计。
+  // 注意不要在这里直接过滤 savedSources——那样会把它从持久化结果里删掉。
+  const enabledSources = savedSources.filter((source) => source.enabled !== false);
   const deletedNodeNames = getDeletedNodeNames(options.config);
   const deletedNodes = getDeletedNodes(options.config);
   const smartNodeMatchingEnabled = resolveSmartNodeMatchingEnabled(options.config);
@@ -167,7 +171,7 @@ export async function refreshNodeSnapshot(
   const subscriptionInfo: SubscriptionResponseInfo = {};
   const profileWebPageUrlState: StableMetadataState = { conflicted: false };
   const planNameState: StableMetadataState = { conflicted: false };
-  const attemptedUrlFetch = savedSources.some((source) => source.type === "url" && !source.useProxyProviders);
+  const attemptedUrlFetch = enabledSources.some((source) => source.type === "url" && !source.useProxyProviders);
   let usedUrlFetch = false;
   let refreshableSourceCount = 0;
   let refreshedSourceCount = 0;
@@ -180,7 +184,7 @@ export async function refreshNodeSnapshot(
 
   // 阶段 A：并发预取所有 URL 源（useProxyProviders 源不抓节点，跳过）。
   // 只把抓取并发化；阶段 B 的合并仍严格按 savedSources 顺序执行，节点输出顺序不变。
-  const urlSourcesToFetch = savedSources.filter(
+  const urlSourcesToFetch = enabledSources.filter(
     (source) => source.type === "url" && !source.useProxyProviders
   );
   const prefetchedUrlNodes = new Map<string, UrlNodeFetchResult | Error>();
@@ -290,7 +294,7 @@ export async function refreshNodeSnapshot(
   // 先用上次成功抓取的用量占位：机场临时不可达、或这次响应里没有
   // subscription-userinfo 时，订阅仍显示上一次拿到的真实总量/已用，
   // 而不是退化成“剩余量当总量、upload/download 恒为 0”。
-  for (const source of savedSources) {
+  for (const source of enabledSources) {
     if (source.type !== "url" || source.useProxyProviders) continue;
     const seeded = normalizeSubscriptionUserInfo(source.subscriptionUserInfo);
     if (hasSubscriptionUserInfo(seeded)) sourceUserInfo.set(source.id, seeded);
@@ -309,6 +313,19 @@ export async function refreshNodeSnapshot(
   };
 
   for (const source of savedSources) {
+    // 禁用的来源：不抓取、不合并，并把该来源此前已合并的节点从状态里剥离
+    //（照抄 useProxyProviders 分支的“跳过且剥离旧节点”处理）；不更新健康、
+    // 不计入可刷新数。来源本身保留在 refreshedSavedSources 里，重新启用即可恢复。
+    if (source.enabled === false) {
+      const detached = detachSourceNodesFromState(currentNodes, source.id);
+      if (detached.nodes.length !== currentNodes.length) {
+        detachedSourceCount += 1;
+        refreshedSourceCount += 1;
+      }
+      currentNodes = detached.nodes;
+      continue;
+    }
+
     if (source.type === "url" && source.useProxyProviders) {
       const detached = detachSourceNodesFromState(currentNodes, source.id);
       if (detached.nodes.length !== currentNodes.length) {
@@ -508,7 +525,7 @@ export async function refreshNodeSnapshot(
   // 补充抓取只在两种情况下还有意义：该源配了专用 userinfo 抓取（口径更准，
   // 用来覆盖主抓取按响应头记下的值），或主抓取根本没拿到用量。
   if (typeof options.fetchUrlUserInfo === "function" && usedUrlFetch) {
-    for (const source of savedSources) {
+    for (const source of enabledSources) {
       if (source.type !== "url" || source.useProxyProviders) continue;
       if (sourceUserInfo.has(source.id) && !shouldFetchSupplementalUserInfoForSource(source)) continue;
       const headers = await options.fetchUrlUserInfo(source);

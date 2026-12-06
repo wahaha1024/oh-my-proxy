@@ -8,8 +8,13 @@ import type { ParsedNode } from "@subboost/core/types/node";
 import { getNodeSourceIds, useConfigStore, type SourceType, type SubscriptionSource } from "@subboost/ui/store/config-store";
 import { useUserStore } from "@subboost/ui/store/user-store";
 import { toast } from "@subboost/ui/components/ui/toaster";
+import { confirmDialog } from "@subboost/ui/components/ui/confirm-dialog";
 import { useProductInteractionAdapter, type ProductInteractionResult } from "@subboost/ui/product/interactions";
 import { markSourceAsPendingImport } from "@subboost/ui/product/subscription/source-import-state";
+import {
+  describeSourceDisableImpact,
+  formatSourceDisableImpactDescription,
+} from "@subboost/ui/product/subscription/source-disable-impact";
 import { moveSubscriptionSource } from "@subboost/ui/product/subscription/source-order";
 
 export type SubscriptionSourcesMode = "quick" | "advanced";
@@ -67,7 +72,8 @@ function sourceMetaNeedsReimport(patch: Partial<SubscriptionSource>): boolean {
 }
 
 export function useSubscriptionSourcesController({ mode }: Options) {
-  const { nodes, parseErrors, sources, setSources, parseSingleSource } = useConfigStore();
+  const { nodes, parseErrors, proxyGroupAdvanced, setSources, parseSingleSource, sourceFilters, sources } =
+    useConfigStore();
   const { user } = useUserStore();
   const interactions = useProductInteractionAdapter();
 
@@ -183,6 +189,50 @@ export function useSubscriptionSourcesController({ mode }: Options) {
       setSources(sources.filter((source) => source.id !== id));
     },
     [setSources, sources]
+  );
+
+  /**
+   * 启用/禁用某条来源（禁用不删除）。
+   * - 重新启用：直接把 enabled 恢复成缺失（不写 true，与老数据形态一致），无需确认。
+   * - 禁用：先核对该源是否被过滤规则/分流组引用，弹确认列出影响；取消则什么都不做。
+   * 切开关不触发重新导入（enabled 不在 sourceMetaNeedsReimport 里）：禁用就是不抓。
+   */
+  const toggleSourceEnabled = React.useCallback(
+    async (id: string) => {
+      const source = sources.find((item) => item.id === id);
+      if (!source) return;
+
+      if (source.enabled === false) {
+        setSources(
+          sources.map((item) => {
+            if (item.id !== id) return item;
+            const next = { ...item };
+            delete next.enabled;
+            return next;
+          })
+        );
+        return;
+      }
+
+      const impact = describeSourceDisableImpact({
+        source,
+        sources,
+        nodeCount: nodesBySourceId.get(id)?.length ?? 0,
+        sourceFilters,
+        proxyGroupAdvanced,
+      });
+      const confirmed = await confirmDialog({
+        title: "确认禁用此订阅源？",
+        description: formatSourceDisableImpactDescription(impact),
+        variant: "warning",
+        confirmText: "确认禁用",
+        cancelText: "取消",
+      });
+      if (!confirmed) return;
+
+      setSources(sources.map((item) => (item.id === id ? { ...item, enabled: false } : item)));
+    },
+    [nodesBySourceId, proxyGroupAdvanced, setSources, sourceFilters, sources]
   );
 
   const updateSource = React.useCallback(
@@ -303,6 +353,7 @@ export function useSubscriptionSourcesController({ mode }: Options) {
     setShowAddMenu,
     showAddMenu,
     sources,
+    toggleSourceEnabled,
     updateSource,
     updateSourceMeta,
     updateSourceType,

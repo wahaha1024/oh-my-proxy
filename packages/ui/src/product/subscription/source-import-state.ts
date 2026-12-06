@@ -29,6 +29,9 @@ export function markSourceAsPendingImport(source: SubscriptionSource): Subscript
 }
 
 export function isSourcePendingImport(source: SubscriptionSource): boolean {
+  // 已禁用的源不参与导入：它不是“待导入”，而是被有意停用的。
+  if (source.enabled === false) return false;
+
   const content =
     source.type === "url"
       ? (tryNormalizeSubscriptionUrlInput(source.content) ?? normalizeText(source.content))

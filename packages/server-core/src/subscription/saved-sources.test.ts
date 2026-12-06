@@ -183,6 +183,34 @@ describe("normalizeSavedSourcesForPersistence", () => {
     });
   });
 
+  it("round-trips enabled:false and drops enabled:true (missing means enabled)", () => {
+    const [disabled, enabled, missing] = normalizeSavedSourcesForPersistence([
+      { id: "s1", type: "url", content: "https://a.example/sub", enabled: false },
+      { id: "s2", type: "url", content: "https://b.example/sub", enabled: true },
+      { id: "s3", type: "nodes", content: "trojan://secret@example.com:443#n1" },
+    ]);
+    expect(disabled).toMatchObject({ enabled: false });
+    expect(enabled).not.toHaveProperty("enabled");
+    expect(missing).not.toHaveProperty("enabled");
+  });
+
+  it("propagates enabled:false to every line when a URL source is split", () => {
+    const sources = normalizeSavedSourcesForPersistence(
+      [
+        {
+          id: "s1",
+          type: "url",
+          content: "https://a.example/sub\nhttps://b.example/sub",
+          enabled: false,
+        },
+      ],
+      { splitUrlLines: true }
+    );
+    expect(sources).toHaveLength(2);
+    expect(sources[0]).toMatchObject({ enabled: false });
+    expect(sources[1]).toMatchObject({ enabled: false });
+  });
+
   it("drops invalid source fetch health instead of persisting it", () => {
     const [noTimestamp, badStatus] = normalizeSavedSourcesForPersistence([
       {

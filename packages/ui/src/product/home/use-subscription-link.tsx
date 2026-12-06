@@ -412,6 +412,8 @@ export function useSubscriptionLink({
                     return lastFetch ? { lastFetch } : {};
                   })(),
                   ...(s.type === "url" && s.useProxyProviders ? { useProxyProviders: true } : {}),
+                  // 禁用标记只写 false：缺失即启用；保存 payload 是白名单拼装，不写这行会被丢掉。
+                  ...(s.enabled === false ? { enabled: false } : {}),
                   ...(s.type === "url" && typeof s.userinfoUrl === "string" && s.userinfoUrl.trim()
                     ? { userinfoUrl: tryNormalizeSubscriptionUrlInput(s.userinfoUrl) ?? s.userinfoUrl.trim() }
                     : {}),

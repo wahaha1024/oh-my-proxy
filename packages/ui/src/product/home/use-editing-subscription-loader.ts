@@ -153,6 +153,7 @@ export function useEditingSubscriptionLoader({
               const tag = (item as any).tag;
               const nameTemplate = (item as any).nameTemplate;
               const useProxyProviders = (item as any).useProxyProviders;
+              const enabled = (item as any).enabled;
               const userinfoUrl = (item as any).userinfoUrl;
               const userinfoUserAgent = (item as any).userinfoUserAgent;
               const subscriptionUserInfo = normalizeSubscriptionUserInfo((item as any).subscriptionUserInfo);
@@ -187,6 +188,8 @@ export function useEditingSubscriptionLoader({
                 // 最近一次抓取的健康记录（服务端 refresh 写入，随配置持久化）。
                 lastFetch: lastFetch ?? undefined,
                 useProxyProviders: t === "url" && useProxyProviders === true ? true : undefined,
+                // 禁用标记只认 false：缺失即启用；加载时不写这行，禁用的源会被悄悄恢复成启用。
+                enabled: enabled === false ? false : undefined,
                 userinfoUrl: normalizedUserinfoUrl,
                 userinfoUserAgent:
                   t === "url" && typeof userinfoUserAgent === "string" && userinfoUserAgent.trim()
