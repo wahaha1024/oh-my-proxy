@@ -135,6 +135,48 @@ const PROXY_GROUP_ORDER: string[] = [
 ];
 
 /**
+ * 空组防护：mihomo 要求每个 proxy-group 至少有 `proxies` 或 `use` 之一；
+ * 成员全部被过滤掉的组（例如禁用某个来源后）若原样输出，会导致整份订阅无法加载。
+ * 删空组后还要清理其它组对已删组的引用（select 组会嵌套引用自定义组），
+ * 循环直到稳定——清理引用本身可能让另一个组变空。
+ * 有 `use`（proxy-provider）的组即使 `proxies` 为空也是合法的，不会被跳过。
+ * 被跳过的组名会打一条 console.warn，便于在面板/日志里发现。
+ */
+export function pruneEmptyProxyGroups(groups: ProxyGroup[]): ProxyGroup[] {
+  const isEmpty = (group: ProxyGroup): boolean =>
+    (group.proxies?.length ?? 0) === 0 && (group.use?.length ?? 0) === 0;
+
+  const removedNames: string[] = [];
+  const seenRemoved = new Set<string>();
+  let current = groups;
+  for (;;) {
+    const emptyGroups = current.filter(isEmpty);
+    if (emptyGroups.length === 0) break;
+    const emptySet = new Set(emptyGroups);
+    const emptyNames = new Set(emptyGroups.map((group) => group.name));
+    for (const group of emptyGroups) {
+      if (!seenRemoved.has(group.name)) {
+        seenRemoved.add(group.name);
+        removedNames.push(group.name);
+      }
+    }
+    current = current
+      .filter((group) => !emptySet.has(group))
+      .map((group) => {
+        if (!group.proxies || group.proxies.length === 0) return group;
+        const next = group.proxies.filter((name) => !emptyNames.has(name));
+        return next.length === group.proxies.length ? group : { ...group, proxies: next };
+      });
+  }
+  if (removedNames.length > 0) {
+    console.warn(
+      `[oh-my-proxy] 跳过空代理组（无 proxies 且无 use，mihomo 会拒绝加载）：${removedNames.join("、")}`,
+    );
+  }
+  return current;
+}
+
+/**
  * 生成代理组配置
  */
 export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGroup[] {
@@ -480,7 +522,8 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
     }
   }
 
-  return groups;
+  // 空组防护：跳过成员为 0 的组，并清理其它组对它的引用（见 pruneEmptyProxyGroups）。
+  return pruneEmptyProxyGroups(groups);
 }
 
 /**

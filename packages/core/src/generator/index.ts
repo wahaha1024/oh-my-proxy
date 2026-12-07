@@ -11,6 +11,7 @@ import {
   generateProxyGroups,
   generateRules,
   generateRuleProviders,
+  pruneEmptyProxyGroups,
   PROXY_GROUP_MODULES,
   isSubscriptionInfoNodeName,
 } from "./proxy-groups";
@@ -379,7 +380,9 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
   const proxyGroups = (() => {
     const allGroups = generateProxyGroups(generateOpts);
 
-    const mergedGroups = (() => {
+    // 空组防护：中转组的 relay 可能引用已被 generateProxyGroups 跳过的空组，
+    // 对合并后的列表再清理一次，避免输出悬空引用。
+    const mergedGroups = pruneEmptyProxyGroups((() => {
       // 如果没有中转组，直接返回
       if (dialerGroups.length === 0) {
         return allGroups;
@@ -399,7 +402,7 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
 
       // 如果找不到，就放在最前面
       return [...dialerGroups, ...allGroups];
-    })();
+    })());
 
     const orderKeys = Array.isArray(options.proxyGroupOrder)
       ? options.proxyGroupOrder

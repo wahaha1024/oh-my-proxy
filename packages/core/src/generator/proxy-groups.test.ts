@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   generateProxyGroups,
   generateRuleProviders,
@@ -499,6 +499,117 @@ describe("proxy group generator", () => {
     expect(rejectLocal?.proxies?.slice(0, 2)).toEqual(["REJECT", "DIRECT"]);
     expect(filteredReject?.proxies).toEqual(["REJECT", "DIRECT", "Korea Node"]);
     expect(groups.find((group) => group.name === "🐟 漏网之鱼")?.proxies).toContain("Direct Local");
+  });
+
+  it("skips empty proxy groups and strips references to them", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const groups = generateProxyGroups({
+        nodes: [node("Node A"), node("Node B")],
+        enabledModules: ["select", "auto", "private"],
+        ruleProviderBaseUrl: "https://rules.example.com",
+        testUrl: "https://probe.example.com/204",
+        testInterval: 120,
+        customProxyGroups: [
+          // 成员全部被过滤掉的 url-test 组：应被跳过
+          {
+            id: "empty",
+            name: "Custom empty",
+            emoji: "",
+            includeInGroupMembers: true,
+            groupType: "url-test",
+            advanced: { includeRegex: "nomatch" },
+          },
+          // 只引用空组的 url-test 组：引用被清理后自己也变空，应级联跳过
+          {
+            id: "only-empty-ref",
+            name: "Custom only-empty-ref",
+            emoji: "",
+            groupType: "url-test",
+            advanced: {
+              includeRegex: "nomatch",
+              extraMembers: [{ kind: "custom", id: "empty" }],
+            },
+          },
+          // 正常组：不受影响
+          customGroup("ok", "url-test"),
+        ],
+      });
+
+      expect(groups.some((group) => group.name === "Custom empty")).toBe(false);
+      expect(groups.some((group) => group.name === "Custom only-empty-ref")).toBe(false);
+      expect(groups.find((group) => group.name === "Custom ok")).toMatchObject({
+        type: "url-test",
+        proxies: ["Node A", "Node B"],
+      });
+      // 引用空组的 select 组不再悬空引用它
+      expect(groups.find((group) => group.name === "🏠 私有网络")?.proxies).not.toContain("Custom empty");
+      expect(groups.flatMap((group) => group.proxies ?? [])).not.toContain("Custom empty");
+      expect(groups.flatMap((group) => group.proxies ?? [])).not.toContain("Custom only-empty-ref");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Custom empty"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps provider-backed groups even when their node list is empty", () => {
+    const groups = generateProxyGroups({
+      nodes: [node("Node A")],
+      proxyProviderNames: ["remote"],
+      enabledModules: ["select"],
+      ruleProviderBaseUrl: "https://rules.example.com",
+      testUrl: "https://probe.example.com/204",
+      testInterval: 120,
+      customProxyGroups: [
+        {
+          id: "empty-but-backed",
+          name: "Custom backed",
+          emoji: "",
+          groupType: "url-test",
+          advanced: { includeRegex: "nomatch" },
+        },
+      ],
+    });
+
+    expect(groups.find((group) => group.name === "Custom backed")).toMatchObject({
+      type: "url-test",
+      proxies: [],
+      use: ["remote"],
+    });
+  });
+
+  it("remaps rules that target a skipped empty group to the fallback target", () => {
+    const emptyGroup = {
+      id: "empty",
+      name: "Custom empty",
+      emoji: "",
+      groupType: "url-test" as const,
+      advanced: { includeRegex: "nomatch" },
+    };
+    const groups = generateProxyGroups({
+      nodes: [node("Node A")],
+      enabledModules: ["select"],
+      ruleProviderBaseUrl: "https://rules.example.com",
+      testUrl: "https://probe.example.com/204",
+      testInterval: 120,
+      customProxyGroups: [emptyGroup],
+    });
+    expect(groups.some((group) => group.name === "Custom empty")).toBe(false);
+
+    const rules = generateRules({
+      enabledModules: ["select"],
+      customRules: [
+        { id: "to-empty", type: "DOMAIN", value: "empty.example", target: { kind: "custom", id: "empty" } },
+        { id: "to-direct", type: "DOMAIN", value: "direct.example", target: "DIRECT" },
+      ],
+      customProxyGroups: [emptyGroup],
+      availablePolicyTargets: ["DIRECT", "REJECT", ...groups.map((group) => group.name), "Node A"],
+      fallbackPolicyTarget: "🚀 节点选择",
+    });
+
+    expect(rules).toContain("DOMAIN,empty.example,🚀 节点选择");
+    expect(rules).toContain("DOMAIN,direct.example,DIRECT");
+    expect(rules.join("\n")).not.toContain("Custom empty");
   });
 
   it("passes custom rule set URLs through and infers yaml/text/mrs formats with per-set interval", () => {
