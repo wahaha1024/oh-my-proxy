@@ -72,7 +72,7 @@ export function SourcesSection() {
                       variant="ghost"
                       onClick={() => moveSource(source.id, "up")}
                       disabled={index <= 0}
-                      className="flex h-3.5 w-4 items-center justify-center text-white/30 transition-colors hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-30"
+                      className="flex h-6 w-6 items-center justify-center text-white/30 transition-colors hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ChevronUp className="h-2.5 w-2.5" aria-hidden="true" />
                     </IconButton>
@@ -81,7 +81,7 @@ export function SourcesSection() {
                       variant="ghost"
                       onClick={() => moveSource(source.id, "down")}
                       disabled={index >= sources.length - 1}
-                      className="flex h-3.5 w-4 items-center justify-center text-white/30 transition-colors hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-30"
+                      className="flex h-6 w-6 items-center justify-center text-white/30 transition-colors hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ChevronDown className="h-2.5 w-2.5" aria-hidden="true" />
                     </IconButton>

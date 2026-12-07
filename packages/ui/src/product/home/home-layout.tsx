@@ -149,7 +149,7 @@ export function HomeLayout({
             {SUBBOOST_SITE_NAME}
           </span>
         </h1>
-        <p className="text-white/50 max-w-2xl mx-auto leading-snug text-[clamp(0.75rem,1vw,0.95rem)] [@media(max-height:1000px)]:text-[0.875rem]">
+        <p className="hero-subtitle text-white/50 max-w-2xl mx-auto leading-snug text-[clamp(0.75rem,1vw,0.95rem)] [@media(max-height:1000px)]:text-[0.875rem]">
           {SUBBOOST_PRODUCT_DESCRIPTION}
         </p>
       </div>
