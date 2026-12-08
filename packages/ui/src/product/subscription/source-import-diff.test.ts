@@ -23,8 +23,8 @@ function render(props: Parameters<typeof SourceImportDiff>[0]): string {
 }
 
 describe("SourceImportDiff", () => {
-  it("renders added/removed/modified counts and names", () => {
-    const html = render({ diff: diff(), sourceName: "机场 A", hasSnapshot: true, onRollback: vi.fn() });
+  it("renders added/removed/modified counts and names when expanded", () => {
+    const html = render({ diff: diff(), sourceName: "机场 A", hasSnapshot: true, onRollback: vi.fn(), defaultExpanded: true });
 
     expect(html).toContain("本次导入「机场 A」");
     expect(html).toContain("新增 1 个、删除 1 个、修改 1 个");
@@ -35,6 +35,18 @@ describe("SourceImportDiff", () => {
     expect(html).toContain("修改（1）：");
     expect(html).toContain("Changed");
     expect(html).toContain("回滚到上一版");
+  });
+
+  it("collapses name lists by default and offers an expand toggle plus a close button", () => {
+    const html = render({ diff: diff(), sourceName: "机场 A", hasSnapshot: true, onRollback: vi.fn() });
+
+    expect(html).toContain("本次导入「机场 A」");
+    expect(html).toContain("新增 1 个、删除 1 个、修改 1 个");
+    expect(html).toContain("展开详情");
+    expect(html).toContain("关闭导入差异");
+    expect(html).not.toContain("Fresh");
+    expect(html).not.toContain("Gone");
+    expect(html).not.toContain("Changed");
   });
 
   it("renders nothing without a diff", () => {
@@ -78,6 +90,7 @@ describe("SourceImportDiff", () => {
       diff: diff({ added: 12, addedNames: names }),
       hasSnapshot: true,
       onRollback: vi.fn(),
+      defaultExpanded: true,
     });
 
     expect(html).toContain("Node-10");

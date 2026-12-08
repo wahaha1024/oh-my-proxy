@@ -1,3 +1,6 @@
+import * as React from "react";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
 import type { SourceImportDiff } from "@subboost/core/subscription/source-node-refresh";
 import { cn } from "@subboost/ui/lib/utils";
 
@@ -28,6 +31,11 @@ export type SourceImportDiffProps = {
   /** 点击“回滚到上一版”时的回调；不传则不渲染按钮。 */
   onRollback?: () => void;
   className?: string;
+  /**
+   * 详情（新增/删除/修改名单）默认是否展开；默认收起，避免长名单一直占位。
+   * 新一次导入（takenAt 变化）时恢复为该默认值。
+   */
+  defaultExpanded?: boolean;
 };
 
 const MAX_SHOWN_NAMES = 10;
@@ -54,10 +62,21 @@ export function SourceImportDiff({
   rollingBack = false,
   onRollback,
   className,
+  defaultExpanded = false,
 }: SourceImportDiffProps) {
-  if (!diff) return null;
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [dismissed, setDismissed] = useState(false);
+  const takenAt = diff?.takenAt;
+  // 新一次导入时恢复默认展开状态并重新显示（之前的手动收起/关闭不带到新导入）。
+  useEffect(() => {
+    setExpanded(defaultExpanded);
+    setDismissed(false);
+  }, [takenAt, defaultExpanded]);
+
+  if (!diff || dismissed) return null;
 
   const total = diff.added + diff.removed + diff.modified;
+  const hasNames = total > 0;
   const title = sourceName ? `本次导入「${sourceName}」` : "本次导入";
 
   return (
@@ -65,15 +84,48 @@ export function SourceImportDiff({
       aria-label="导入差异"
       className={cn("rounded-lg border px-3 py-2 text-sm", className)}
     >
-      <p>
-        {title}：新增 {diff.added} 个、删除 {diff.removed} 个、修改 {diff.modified} 个
-        {total === 0 ? "（无变化）" : ""}
-      </p>
-      <div>
-        <NameList label="新增" names={diff.addedNames} />
-        <NameList label="删除" names={diff.removedNames} />
-        <NameList label="修改" names={diff.modifiedNames} />
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1">
+          {title}：新增 {diff.added} 个、删除 {diff.removed} 个、修改 {diff.modified} 个
+          {total === 0 ? "（无变化）" : ""}
+        </p>
+        {hasNames ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            className="shrink-0 rounded px-1 py-0.5 text-xs text-white/70 transition-colors hover:text-white"
+          >
+            {expanded ? (
+              <span className="inline-flex items-center gap-0.5">
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                收起详情
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-0.5">
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                展开详情
+              </span>
+            )}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => setDismissed(true)}
+          aria-label="关闭导入差异"
+          title="关闭"
+          className="shrink-0 rounded p-0.5 text-white/50 transition-colors hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
       </div>
+      {expanded && hasNames ? (
+        <div>
+          <NameList label="新增" names={diff.addedNames} />
+          <NameList label="删除" names={diff.removedNames} />
+          <NameList label="修改" names={diff.modifiedNames} />
+        </div>
+      ) : null}
       {onRollback ? (
         <button
           type="button"
