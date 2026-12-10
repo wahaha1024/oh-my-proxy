@@ -431,4 +431,38 @@ describe("ProxyGroupAdvancedPanel interactions", () => {
       memberOrder: [],
     });
   });
+
+  it("labels import sources by their position in the full source list", () => {
+    // 中间源没有节点时会被滤掉，标签不能用过滤后的序号，否则后面的源整体错位
+    //（例如显示的 #2 实际是源 #3）。
+    mocks.store = {
+      ...mocks.store,
+      nodes: [
+        withNodeSourceId(node("US Source"), "source-a"),
+        withNodeSourceId(node("Japan Source"), "source-c"),
+      ],
+      sources: [
+        { id: "source-a", type: "url" },
+        { id: "source-b", type: "url" },
+        { id: "source-c", type: "url" },
+      ],
+    };
+    const tree = ProxyGroupAdvancedPanel({
+      target: { kind: "custom", id: "media", name: "Media" },
+      advanced: {},
+      onChange: vi.fn(),
+      rulesCount: 0,
+      rulesContent: null,
+    });
+    const labels = flattenElements(tree)
+      .filter(
+        (element) =>
+          element.type === "span" &&
+          element.props.className === "truncate" &&
+          typeof element.props.children === "string" &&
+          /^#\d+ /.test(element.props.children),
+      )
+      .map((element) => element.props.children as string);
+    expect(labels).toEqual(["#1 订阅链接", "#3 订阅链接"]);
+  });
 });

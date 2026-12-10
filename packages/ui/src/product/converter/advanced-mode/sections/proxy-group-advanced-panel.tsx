@@ -321,9 +321,12 @@ export function ProxyGroupAdvancedPanel({
       for (const id of getNodeSourceIds(node)) sourceIdsInNodes.add(id);
     }
     return sources
-      .filter((source) => sourceIdsInNodes.has(source.id))
-      .map((source, index) => ({
+      .map((source, index) => ({ source, index }))
+      .filter(({ source }) => sourceIdsInNodes.has(source.id))
+      .map(({ source, index }) => ({
         id: source.id,
+        // 标签用源在完整 sources 列表里的位置，而不是过滤后的序号：
+        // 没有节点的源（例如被禁用的源）会被滤掉，过滤序号会整体错位。
         label: source.tag?.trim() || source.lastParsedTag?.trim() || `#${index + 1} ${source.type === "url" ? "订阅链接" : source.type === "yaml" ? "YAML 配置" : "节点链接"}`,
       }));
   }, [activeNodes, sources]);
